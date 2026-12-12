@@ -1,0 +1,31 @@
+import cors from 'cors';
+import express from 'express';
+import helmet from 'helmet';
+import { errorHandler } from './middleware/errorHandler.js';
+import { healthRouter } from './routes/health.js';
+import { createMeRouter } from './routes/me.js';
+import type { VerifyAccessToken } from './auth/authVerifier.js';
+
+export function createApp(verifyAccessToken: VerifyAccessToken, corsOrigin: string) {
+  const app = express();
+  app.disable('x-powered-by');
+  app.use(helmet());
+  app.use(cors({ origin: corsOrigin }));
+  app.use(express.json({ limit: '10kb' }));
+  app.use((request, response, next) => {
+    const startedAt = Date.now();
+    response.on('finish', () => {
+      console.info(`${request.method} ${request.path} ${response.statusCode} ${Date.now() - startedAt}ms`);
+    });
+    next();
+  });
+
+  app.use('/api/v1', healthRouter);
+  app.use('/api/v1', createMeRouter(verifyAccessToken));
+  app.use((_request, response) => {
+    response.status(404).json({ error: 'Rota não encontrada.' });
+  });
+  app.use(errorHandler);
+
+  return app;
+}
