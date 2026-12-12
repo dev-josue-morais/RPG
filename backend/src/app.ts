@@ -4,14 +4,19 @@ import helmet from 'helmet';
 import { errorHandler } from './middleware/errorHandler.js';
 import { healthRouter } from './routes/health.js';
 import { createMeRouter } from './routes/me.js';
+import { createRpgRouter, type RpgServiceFactory } from './routes/rpg.js';
 import type { VerifyAccessToken } from './auth/authVerifier.js';
 
-export function createApp(verifyAccessToken: VerifyAccessToken, corsOrigin: string) {
+export function createApp(
+  verifyAccessToken: VerifyAccessToken,
+  corsOrigin: string,
+  rpgServiceFactory: RpgServiceFactory
+) {
   const app = express();
   app.disable('x-powered-by');
   app.use(helmet());
   app.use(cors({ origin: corsOrigin }));
-  app.use(express.json({ limit: '10kb' }));
+  app.use(express.json({ limit: '128kb' }));
   app.use((request, response, next) => {
     const startedAt = Date.now();
     response.on('finish', () => {
@@ -22,6 +27,7 @@ export function createApp(verifyAccessToken: VerifyAccessToken, corsOrigin: stri
 
   app.use('/api/v1', healthRouter);
   app.use('/api/v1', createMeRouter(verifyAccessToken));
+  app.use('/api/v1', createRpgRouter(verifyAccessToken, rpgServiceFactory));
   app.use((_request, response) => {
     response.status(404).json({ error: 'Rota não encontrada.' });
   });

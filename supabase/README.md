@@ -1,6 +1,8 @@
 # Banco de dados
 
-O esquema PostgreSQL é mantido em migrations versionadas em `supabase/migrations`. A ordem atual cria `profiles` e, em seguida, os sistemas de jogo, versões de ruleset e entradas de compêndio. A migration de perfis também cria perfis para usuários Auth existentes, sem substituir registros já existentes.
+O esquema PostgreSQL é mantido em migrations versionadas em `supabase/migrations`. A ordem atual cria `profiles`; os sistemas, rulesets e entradas de compêndio; e, por fim, mundos, campanhas e membros. A migration de perfis também cria perfis para usuários Auth existentes, sem substituir registros já existentes.
+
+A migration de mundos e campanhas referencia sistemas e versões de ruleset publicados, cria o proprietário como membro inicial e impede a exclusão de mundos com campanhas. Não inclui regras, versões ou conteúdo fictício.
 
 ## Revisão e aplicação
 

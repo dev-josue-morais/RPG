@@ -5,9 +5,12 @@ import { RequireAuth } from './components/RequireAuth';
 import { supabaseConfigured } from './lib/supabase';
 import { AuthPagePlaceholder } from './pages/SetupPage';
 import { LandingPage } from './pages/LandingPage';
-import { HomePage } from './pages/HomePage';
 import { ProfilePage } from './pages/ProfilePage';
 import { LoginPage, RecoveryPage, ResetPasswordPage, SignupPage } from './pages/AuthPages';
+import { WorldsPage, WorldDetailPage, WorldFormPage } from './pages/WorldsPage';
+import { CampaignsPage } from './pages/CampaignsPage';
+import { CampaignDetailPage } from './pages/CampaignDetailPage';
+import { CampaignFormPage } from './pages/CampaignFormPage';
 
 function AppRoutes() {
   const { loading, sessionError } = useAuth();
@@ -26,7 +29,15 @@ function AppRoutes() {
         <Route path="/redefinir-senha" element={<ResetPasswordPage />} />
         <Route element={<RequireAuth />}>
           <Route element={<AppLayout />}>
-            <Route path="/inicio" element={<HomePage />} />
+            <Route path="/inicio" element={<Navigate to="/mundos" replace />} />
+            <Route path="/mundos" element={<WorldsPage />} />
+            <Route path="/mundos/novo" element={<WorldFormPage />} />
+            <Route path="/mundos/:worldId" element={<WorldDetailPage />} />
+            <Route path="/mundos/:worldId/editar" element={<WorldFormPage />} />
+            <Route path="/mundos/:worldId/campanhas/nova" element={<CampaignFormPage />} />
+            <Route path="/campanhas" element={<CampaignsPage />} />
+            <Route path="/campanhas/:campaignId" element={<CampaignDetailPage />} />
+            <Route path="/campanhas/:campaignId/editar" element={<CampaignFormPage />} />
             <Route path="/perfil" element={<ProfilePage />} />
           </Route>
         </Route>

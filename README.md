@@ -1,6 +1,6 @@
 # Mestre IA RPG
 
-Fundação web mobile-first para o Mestre IA RPG. Esta etapa inclui apresentação, cadastro/login/recuperação de senha, perfil protegido, API REST e configuração PWA. O motor de RPG e a inteligência artificial ainda não fazem parte do projeto.
+Aplicação web mobile-first para o Mestre IA RPG. Inclui autenticação, perfil protegido, criação de mundos e campanhas, API REST e configuração PWA. Personagens, combate e narrador IA ainda não fazem parte do projeto.
 
 ## Requisitos
 
@@ -17,7 +17,13 @@ Fundação web mobile-first para o Mestre IA RPG. Esta etapa inclui apresentaç�
 5. Inicie em terminais separados: `npm run dev:backend` e `npm run dev:frontend`.
 6. Abra o endereço exibido pelo Vite (normalmente `http://localhost:5173`).
 
-Use somente a chave `sb_publishable_` no frontend e no backend. Nunca use `sb_secret_` ou a antiga chave `service_role` no navegador nem a envie ao repositório. O acesso aos perfis é limitado por RLS, independente do backend.
+Use somente a chave `sb_publishable_` no frontend e no backend. Nunca use `sb_secret_` ou a antiga chave `service_role` no navegador nem a envie ao repositório. A API valida cada token com Supabase Auth e encaminha o token validado nas consultas ao banco, para que as políticas RLS autorizem os dados do usuário.
+
+## Mundos e campanhas
+
+Em **Meus Mundos**, crie universos independentes com descrição, história, ambientação e gênero. Cada mundo pode conter várias campanhas. Uma campanha referencia um sistema e uma versão publicada do ruleset, registra seu cenário inicial e configurações e pode ser iniciada, pausada ou concluída.
+
+Os sistemas D&D 5e e Tormenta20 constam no catálogo, mas a criação de campanhas só fica disponível quando houver uma versão jogável publicada para o sistema escolhido. O projeto não cria regras ou versões fictícias.
 
 ## Verificação
 

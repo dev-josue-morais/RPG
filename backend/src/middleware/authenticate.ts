@@ -21,6 +21,7 @@ export function authenticate(verifyAccessToken: VerifyAccessToken) {
         return;
       }
       request.user = user;
+      request.accessToken = token;
       next();
     } catch (error) {
       next(error);
