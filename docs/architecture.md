@@ -7,7 +7,7 @@
 - `backend/src/routes`: endpoints versionados; `services` contém operações de domínio; `middleware` valida tokens e centraliza erros.
 - `supabase/migrations`: esquema PostgreSQL e políticas de acesso gerenciados pela Supabase CLI.
 
-O frontend acessa Supabase Auth com a chave `sb_publishable_` e usa a API REST para mundos e campanhas. A API valida tokens com `auth.getUser(token)` e encaminha o bearer validado ao Supabase Data API; as operações são executadas sob a identidade do usuário e respeitam RLS. Chaves `sb_secret_` não são usadas.
+O frontend acessa Supabase Auth com a chave `sb_publishable_` e usa a API REST para mundos, campanhas e personagens. A API valida tokens com `auth.getUser(token)` e encaminha o bearer validado ao Supabase Data API; as operações são executadas sob a identidade do usuário e respeitam RLS. Chaves `sb_secret_` não são usadas.
 
 ## Supabase
 
@@ -20,11 +20,15 @@ A tabela `profiles` usa o UUID de `auth.users` como chave e tem RLS habilitado. 
 
 Campanhas referenciam o mundo, o sistema de RPG e a versão exata do ruleset por chaves estrangeiras. Um trigger exige sistema e ruleset publicados na criação ou troca de versão, grava `started_at` ao iniciar e bloqueia a alteração do ruleset depois disso. A exclusão do mundo é impedida enquanto existirem campanhas.
 
+`character_templates` guarda modelos privados ao proprietário. `campaign_characters` guarda cópias independentes desses modelos ou fichas criadas diretamente na campanha; alterações ao modelo não propagam para instâncias. Participantes podem ler personagens da campanha, enquanto edição e exclusão exigem que o usuário seja o proprietário da ficha e ainda seja membro. O acesso aos modelos é restrito ao proprietário. A migration de personagens depende de `campaigns` e `campaign_members` e deve ser aplicada depois da migration de mundos e campanhas.
+
 ## API
 
 - `GET /api/v1/health`: estado da API, sem autenticação.
 - `GET /api/v1/me`: identidade do usuário autenticado.
 - `/api/v1/worlds` e `/api/v1/campaigns`: CRUD autenticado com paginação nas listagens.
+- `/api/v1/characters`: CRUD autenticado de modelos independentes, com paginação.
+- `/api/v1/campaigns/:campaignId/characters`: listagem e CRUD de instâncias de personagens da campanha.
 - `GET /api/v1/game-systems` e `GET /api/v1/game-systems/:id/rulesets`: catálogo publicado para os formulários de campanha.
 
 Configure `CORS_ORIGIN` com a origem exata do frontend. O middleware registra método, caminho, status e duração; erros não expõem stack traces na resposta de produção.

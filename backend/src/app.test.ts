@@ -4,6 +4,17 @@ import request from 'supertest';
 import { createApp } from './app.js';
 import { ApiError } from './errors/ApiError.js';
 import type {
+  CampaignCharacterCreateInput,
+  CampaignCharacterInput,
+  CampaignCharacterPatch,
+  CampaignCharacterRecord,
+  CharacterService,
+  CharacterTemplateDetails,
+  CharacterTemplateInput,
+  CharacterTemplatePatch,
+  CharacterTemplateRecord
+} from './services/characterService.js';
+import type {
   CampaignInput,
   CampaignPatch,
   CampaignRecord,
@@ -193,6 +204,171 @@ class FakeRpgService implements RpgService {
 const worlds = new Map<string, { record: WorldRecord; ownerId: string }>();
 const campaigns = new Map<string, { record: CampaignRecord; ownerId: string }>();
 const memberships = new Set<string>();
+const templates = new Map<string, { record: CharacterTemplateRecord; ownerId: string }>();
+const campaignCharacters = new Map<string, { record: CampaignCharacterRecord; ownerId: string }>();
+
+class FakeCharacterService implements CharacterService {
+  constructor(private readonly userId: string) {}
+
+  async listTemplates(pagination: Pagination): Promise<Page<CharacterTemplateRecord>> {
+    const records = [...templates.values()]
+      .filter((template) => template.ownerId === this.userId)
+      .map(({ record }) => ({
+        ...record,
+        campaignCount: [...campaignCharacters.values()].filter((character) =>
+          character.ownerId === this.userId && character.record.templateId === record.id
+        ).length
+      }));
+    return {
+      items: records.slice(pagination.offset, pagination.offset + pagination.limit),
+      pagination: { ...pagination, total: records.length }
+    };
+  }
+
+  async getTemplate(id: string): Promise<CharacterTemplateDetails | null> {
+    const stored = templates.get(id);
+    if (!stored || stored.ownerId !== this.userId) return null;
+    const usedCharacters = [...campaignCharacters.values()].filter((entry) =>
+      entry.ownerId === this.userId && entry.record.templateId === id
+        && memberships.has(`${entry.record.campaignId}:${this.userId}`)
+    );
+    const campaignsInUse = usedCharacters.map(({ record }) => ({
+      campaignId: record.campaignId,
+      campaignName: campaigns.get(record.campaignId)?.record.name ?? 'Campanha',
+      characterId: record.id,
+      characterName: record.name,
+      status: record.status
+    }));
+    return {
+      character: { ...stored.record, campaignCount: campaignsInUse.length },
+      campaigns: campaignsInUse
+    };
+  }
+
+  async createTemplate(ownerId: string, input: CharacterTemplateInput): Promise<CharacterTemplateRecord> {
+    const now = new Date().toISOString();
+    const record: CharacterTemplateRecord = {
+      id: crypto.randomUUID(),
+      ...input,
+      createdAt: now,
+      updatedAt: now,
+      campaignCount: 0
+    };
+    templates.set(record.id, { record, ownerId });
+    return { ...record };
+  }
+
+  async updateTemplate(id: string, input: CharacterTemplatePatch): Promise<CharacterTemplateRecord | null> {
+    const stored = templates.get(id);
+    if (!stored || stored.ownerId !== this.userId) return null;
+    stored.record = { ...stored.record, ...input, updatedAt: new Date().toISOString() };
+    return { ...stored.record };
+  }
+
+  async deleteTemplate(id: string): Promise<boolean> {
+    const stored = templates.get(id);
+    if (!stored || stored.ownerId !== this.userId) return false;
+    templates.delete(id);
+    for (const entry of campaignCharacters.values()) {
+      if (entry.record.templateId === id) entry.record = { ...entry.record, templateId: null };
+    }
+    return true;
+  }
+
+  async listCampaignCharacters(campaignId: string, pagination: Pagination): Promise<Page<CampaignCharacterRecord> | null> {
+    if (!memberships.has(`${campaignId}:${this.userId}`)) return null;
+    const records = [...campaignCharacters.values()]
+      .filter((entry) => entry.record.campaignId === campaignId)
+      .map(({ record }) => ({ ...record }));
+    return {
+      items: records.slice(pagination.offset, pagination.offset + pagination.limit),
+      pagination: { ...pagination, total: records.length }
+    };
+  }
+
+  async getCampaignCharacter(campaignId: string, characterId: string): Promise<CampaignCharacterRecord | null> {
+    if (!memberships.has(`${campaignId}:${this.userId}`)) return null;
+    const stored = campaignCharacters.get(characterId);
+    return stored?.record.campaignId === campaignId ? { ...stored.record } : null;
+  }
+
+  async createCampaignCharacter(
+    campaignId: string,
+    ownerId: string,
+    input: CampaignCharacterCreateInput
+  ): Promise<CampaignCharacterRecord> {
+    if (!memberships.has(`${campaignId}:${this.userId}`)) {
+      throw new ApiError(404, 'Campanha não encontrada ou sem acesso.');
+    }
+    const now = new Date().toISOString();
+    let fields: Omit<CampaignCharacterRecord, 'id' | 'campaignId' | 'templateId' | 'createdAt' | 'updatedAt'>;
+    let templateId: string | null = null;
+    if ('templateId' in input) {
+      const template = templates.get(input.templateId);
+      if (!template || template.ownerId !== this.userId) throw new ApiError(404, 'Modelo de personagem não encontrado.');
+      templateId = input.templateId;
+      fields = {
+        name: template.record.name,
+        race: template.record.race,
+        characterClass: template.record.characterClass,
+        level: template.record.level,
+        attributes: { ...template.record.attributes },
+        currentHp: template.record.currentHp,
+        maximumHp: template.record.maximumHp,
+        defense: template.record.defense,
+        experience: template.record.experience,
+        notes: null,
+        status: 'active'
+      };
+    } else {
+      const characterInput = input as CampaignCharacterInput;
+      fields = {
+        name: characterInput.name,
+        race: characterInput.race,
+        characterClass: characterInput.characterClass,
+        level: characterInput.level,
+        attributes: characterInput.attributes,
+        currentHp: characterInput.currentHp,
+        maximumHp: characterInput.maximumHp,
+        defense: characterInput.defense,
+        experience: characterInput.experience,
+        notes: characterInput.notes,
+        status: characterInput.status
+      };
+    }
+
+    const record: CampaignCharacterRecord = {
+      id: crypto.randomUUID(),
+      campaignId,
+      templateId,
+      ...fields,
+      createdAt: now,
+      updatedAt: now
+    };
+    campaignCharacters.set(record.id, { record, ownerId });
+    return { ...record };
+  }
+
+  async updateCampaignCharacter(
+    campaignId: string,
+    characterId: string,
+    input: CampaignCharacterPatch
+  ): Promise<CampaignCharacterRecord | null> {
+    if (!memberships.has(`${campaignId}:${this.userId}`)) return null;
+    const stored = campaignCharacters.get(characterId);
+    if (!stored || stored.ownerId !== this.userId || stored.record.campaignId !== campaignId) return null;
+    stored.record = { ...stored.record, ...input, updatedAt: new Date().toISOString() };
+    return { ...stored.record };
+  }
+
+  async deleteCampaignCharacter(campaignId: string, characterId: string): Promise<boolean | null> {
+    if (!memberships.has(`${campaignId}:${this.userId}`)) return null;
+    const stored = campaignCharacters.get(characterId);
+    if (!stored || stored.ownerId !== this.userId || stored.record.campaignId !== campaignId) return false;
+    campaignCharacters.delete(characterId);
+    return true;
+  }
+}
 
 const app = createApp(async (token) => {
   if (token === 'valid-test-token') return { id: playerId, email: 'player@example.test' };
@@ -203,13 +379,32 @@ const app = createApp(async (token) => {
   worlds,
   campaigns,
   memberships
-));
+), (token) => new FakeCharacterService(token === 'other-test-token' ? otherPlayerId : playerId));
+
+async function createTestCampaign() {
+  const worldResponse = await request(app)
+    .post('/api/v1/worlds')
+    .set('Authorization', 'Bearer valid-test-token')
+    .send({ name: 'Mundo dos personagens' });
+  return request(app)
+    .post('/api/v1/campaigns')
+    .set('Authorization', 'Bearer valid-test-token')
+    .send({
+      worldId: worldResponse.body.world.id,
+      name: 'Campanha dos personagens',
+      gameSystemId: systemId,
+      rulesetVersionId: rulesetId,
+      narrativeStyle: 'Aventura'
+    });
+}
 
 describe('API v1', () => {
   beforeEach(() => {
     worlds.clear();
     campaigns.clear();
     memberships.clear();
+    templates.clear();
+    campaignCharacters.clear();
   });
 
   it('responde ao health check sem autenticação', async () => {
@@ -403,5 +598,152 @@ describe('API v1', () => {
       .set('Authorization', 'Bearer valid-test-token')
       .send({ status: 'draft' });
     assert.equal(response.status, 400);
+  });
+
+  it('cria, lista, consulta, edita e exclui modelos de personagem autenticados', async () => {
+    const unauthenticated = await request(app).get('/api/v1/characters');
+    assert.equal(unauthenticated.status, 401);
+
+    const forgedOwner = await request(app)
+      .post('/api/v1/characters')
+      .set('Authorization', 'Bearer valid-test-token')
+      .send({ name: 'Personagem forjado', ownerId: otherPlayerId });
+    assert.equal(forgedOwner.status, 400);
+
+    const created = await request(app)
+      .post('/api/v1/characters')
+      .set('Authorization', 'Bearer valid-test-token')
+      .send({
+        name: 'Lia',
+        description: 'Modelo independente',
+        race: 'Livre',
+        characterClass: 'Exploradora',
+        level: 2,
+        attributes: { vigor: 12 },
+        currentHp: 8,
+        maximumHp: 10
+      });
+    assert.equal(created.status, 201);
+    const characterId = created.body.character.id as string;
+    assert.equal(created.body.character.ownerId, undefined);
+    assert.deepEqual(created.body.character.attributes, { vigor: 12 });
+
+    const list = await request(app)
+      .get('/api/v1/characters?limit=10&offset=0')
+      .set('Authorization', 'Bearer valid-test-token');
+    assert.equal(list.status, 200);
+    assert.equal(list.body.pagination.total, 1);
+    assert.equal(list.body.items[0].name, 'Lia');
+
+    const details = await request(app)
+      .get(`/api/v1/characters/${characterId}`)
+      .set('Authorization', 'Bearer valid-test-token');
+    assert.equal(details.status, 200);
+    assert.deepEqual(details.body.campaigns, []);
+
+    const updated = await request(app)
+      .patch(`/api/v1/characters/${characterId}`)
+      .set('Authorization', 'Bearer valid-test-token')
+      .send({ name: 'Lia atualizada', maximumHp: 12 });
+    assert.equal(updated.status, 200);
+    assert.equal(updated.body.character.name, 'Lia atualizada');
+
+    const thirdParty = await request(app)
+      .get(`/api/v1/characters/${characterId}`)
+      .set('Authorization', 'Bearer other-test-token');
+    assert.equal(thirdParty.status, 404);
+
+    const invalid = await request(app)
+      .post('/api/v1/characters')
+      .set('Authorization', 'Bearer valid-test-token')
+      .send({ name: ' ', attributes: [] });
+    assert.equal(invalid.status, 400);
+
+    const deleted = await request(app)
+      .delete(`/api/v1/characters/${characterId}`)
+      .set('Authorization', 'Bearer valid-test-token');
+    assert.equal(deleted.status, 204);
+  });
+
+  it('vincula modelo como instância independente e bloqueia acesso fora da campanha', async () => {
+    const campaignResponse = await createTestCampaign();
+    assert.equal(campaignResponse.status, 201);
+    const campaignId = campaignResponse.body.campaign.id as string;
+    const templateResponse = await request(app)
+      .post('/api/v1/characters')
+      .set('Authorization', 'Bearer valid-test-token')
+      .send({ name: 'Nilo', attributes: { foco: 10 }, level: 1 });
+    const templateId = templateResponse.body.character.id as string;
+
+    const linked = await request(app)
+      .post(`/api/v1/campaigns/${campaignId}/characters`)
+      .set('Authorization', 'Bearer valid-test-token')
+      .send({ templateId });
+    assert.equal(linked.status, 201);
+    const instanceId = linked.body.character.id as string;
+    assert.equal(linked.body.character.templateId, templateId);
+
+    const templateDetails = await request(app)
+      .get(`/api/v1/characters/${templateId}`)
+      .set('Authorization', 'Bearer valid-test-token');
+    assert.equal(templateDetails.body.campaigns.length, 1);
+
+    await request(app)
+      .patch(`/api/v1/characters/${templateId}`)
+      .set('Authorization', 'Bearer valid-test-token')
+      .send({ name: 'Nilo modelo revisado' });
+
+    const instance = await request(app)
+      .get(`/api/v1/campaigns/${campaignId}/characters/${instanceId}`)
+      .set('Authorization', 'Bearer valid-test-token');
+    assert.equal(instance.status, 200);
+    assert.equal(instance.body.character.name, 'Nilo');
+
+    const deleteTemplate = await request(app)
+      .delete(`/api/v1/characters/${templateId}`)
+      .set('Authorization', 'Bearer valid-test-token');
+    assert.equal(deleteTemplate.status, 204);
+    const retainedInstance = await request(app)
+      .get(`/api/v1/campaigns/${campaignId}/characters/${instanceId}`)
+      .set('Authorization', 'Bearer valid-test-token');
+    assert.equal(retainedInstance.body.character.templateId, null);
+    assert.equal(retainedInstance.body.character.name, 'Nilo');
+
+    const direct = await request(app)
+      .post(`/api/v1/campaigns/${campaignId}/characters`)
+      .set('Authorization', 'Bearer valid-test-token')
+      .send({ name: 'Suri', notes: 'Criada diretamente', status: 'active' });
+    assert.equal(direct.status, 201);
+    assert.equal(direct.body.character.templateId, null);
+    assert.equal(direct.body.character.notes, 'Criada diretamente');
+
+    const campaignList = await request(app)
+      .get(`/api/v1/campaigns/${campaignId}/characters`)
+      .set('Authorization', 'Bearer valid-test-token');
+    assert.equal(campaignList.status, 200);
+    assert.equal(campaignList.body.pagination.total, 2);
+
+    const thirdPartyList = await request(app)
+      .get(`/api/v1/campaigns/${campaignId}/characters`)
+      .set('Authorization', 'Bearer other-test-token');
+    assert.equal(thirdPartyList.status, 404);
+
+    const changedStatus = await request(app)
+      .patch(`/api/v1/campaigns/${campaignId}/characters/${instanceId}`)
+      .set('Authorization', 'Bearer valid-test-token')
+      .send({ status: 'retired' });
+    assert.equal(changedStatus.status, 200);
+    assert.equal(changedStatus.body.character.status, 'retired');
+
+    const invalidStatus = await request(app)
+      .post(`/api/v1/campaigns/${campaignId}/characters`)
+      .set('Authorization', 'Bearer valid-test-token')
+      .send({ name: 'Inválido', status: 'draft' });
+    assert.equal(invalidStatus.status, 400);
+
+    const removed = await request(app)
+      .delete(`/api/v1/campaigns/${campaignId}/characters/${instanceId}`)
+      .set('Authorization', 'Bearer valid-test-token');
+    assert.equal(removed.status, 204);
   });
 });

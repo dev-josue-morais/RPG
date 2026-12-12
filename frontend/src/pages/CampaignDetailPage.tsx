@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useAuth } from '../auth/AuthProvider';
 import { rpgApi, type Campaign, type CampaignStatus } from '../lib/api';
 import { campaignStatusLabel } from './WorldsPage';
+import { CampaignCharactersSection } from '../components/CampaignCharactersSection';
 
 function difficultyLabel(difficulty: Campaign['difficulty']) {
   const labels: Record<Campaign['difficulty'], string> = {
@@ -108,6 +109,7 @@ export function CampaignDetailPage() {
           <p>{campaign.openingScene}</p>
         </article>
       )}
+      <CampaignCharactersSection campaignId={campaign.id} />
       {error && <p className="form-error" role="alert">{error}</p>}
 
       <div className="campaign-actions">

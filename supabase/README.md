@@ -1,8 +1,10 @@
 # Banco de dados
 
-O esquema PostgreSQL é mantido em migrations versionadas em `supabase/migrations`. A ordem atual cria `profiles`; os sistemas, rulesets e entradas de compêndio; e, por fim, mundos, campanhas e membros. A migration de perfis também cria perfis para usuários Auth existentes, sem substituir registros já existentes.
+O esquema PostgreSQL é mantido em migrations versionadas em `supabase/migrations`. A ordem atual cria `profiles`; os sistemas, rulesets e entradas de compêndio; mundos, campanhas e membros; e personagens. A migration de perfis também cria perfis para usuários Auth existentes, sem substituir registros já existentes.
 
 A migration de mundos e campanhas referencia sistemas e versões de ruleset publicados, cria o proprietário como membro inicial e impede a exclusão de mundos com campanhas. Não inclui regras, versões ou conteúdo fictício.
+
+A migration de personagens depende de `campaigns` e `campaign_members`. Ela separa modelos privados (`character_templates`) das fichas usadas na campanha (`campaign_characters`), que são snapshots independentes. RLS limita os modelos ao proprietário e as fichas da campanha aos participantes; somente o proprietário de cada ficha pode editá-la ou removê-la.
 
 ## Revisão e aplicação
 

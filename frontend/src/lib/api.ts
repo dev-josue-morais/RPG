@@ -86,6 +86,76 @@ export interface RulesetVersion {
   versionKey: string;
 }
 
+export interface CharacterFields {
+  name: string;
+  description: string | null;
+  appearance: string | null;
+  background: string | null;
+  race: string | null;
+  characterClass: string | null;
+  level: number | null;
+  attributes: Record<string, unknown>;
+  currentHp: number | null;
+  maximumHp: number | null;
+  defense: number | null;
+  experience: number | null;
+}
+
+export interface CharacterTemplate extends CharacterFields {
+  id: string;
+  createdAt: string;
+  updatedAt: string;
+  campaignCount: number;
+}
+
+export interface CharacterCampaignUsage {
+  campaignId: string;
+  campaignName: string;
+  characterId: string;
+  characterName: string;
+  status: CampaignCharacterStatus;
+}
+
+export interface CharacterTemplateDetails {
+  character: CharacterTemplate;
+  campaigns: CharacterCampaignUsage[];
+}
+
+export type CampaignCharacterStatus = 'active' | 'inactive' | 'retired';
+
+export interface CampaignCharacter {
+  id: string;
+  campaignId: string;
+  templateId: string | null;
+  name: string;
+  race: string | null;
+  characterClass: string | null;
+  level: number | null;
+  attributes: Record<string, unknown>;
+  currentHp: number | null;
+  maximumHp: number | null;
+  defense: number | null;
+  experience: number | null;
+  notes: string | null;
+  status: CampaignCharacterStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CampaignCharacterInput {
+  name: string;
+  race: string | null;
+  characterClass: string | null;
+  level: number | null;
+  attributes: Record<string, unknown>;
+  currentHp: number | null;
+  maximumHp: number | null;
+  defense: number | null;
+  experience: number | null;
+  notes: string | null;
+  status: CampaignCharacterStatus;
+}
+
 export class ApiRequestError extends Error {
   constructor(
     message: string,
@@ -167,6 +237,68 @@ export const rpgApi = {
     return request<{ items: RulesetVersion[] }>(
       `/game-systems/${encodeURIComponent(gameSystemId)}/rulesets`,
       accessToken
+    );
+  },
+  listCharacters(accessToken: string, pagination: { limit: number; offset: number }) {
+    const query = new URLSearchParams({ limit: String(pagination.limit), offset: String(pagination.offset) });
+    return request<Page<CharacterTemplate>>(`/characters?${query}`, accessToken);
+  },
+  getCharacter(accessToken: string, id: string) {
+    return request<CharacterTemplateDetails>(`/characters/${encodeURIComponent(id)}`, accessToken);
+  },
+  createCharacter(accessToken: string, input: CharacterFields) {
+    return request<{ character: CharacterTemplate }>('/characters', accessToken, { method: 'POST', body: input });
+  },
+  updateCharacter(accessToken: string, id: string, input: Partial<CharacterFields>) {
+    return request<{ character: CharacterTemplate }>(`/characters/${encodeURIComponent(id)}`, accessToken, {
+      method: 'PATCH',
+      body: input
+    });
+  },
+  deleteCharacter(accessToken: string, id: string) {
+    return request<void>(`/characters/${encodeURIComponent(id)}`, accessToken, { method: 'DELETE' });
+  },
+  listCampaignCharacters(accessToken: string, campaignId: string, pagination: { limit: number; offset: number }) {
+    const query = new URLSearchParams({ limit: String(pagination.limit), offset: String(pagination.offset) });
+    return request<Page<CampaignCharacter>>(
+      `/campaigns/${encodeURIComponent(campaignId)}/characters?${query}`,
+      accessToken
+    );
+  },
+  getCampaignCharacter(accessToken: string, campaignId: string, characterId: string) {
+    return request<{ character: CampaignCharacter }>(
+      `/campaigns/${encodeURIComponent(campaignId)}/characters/${encodeURIComponent(characterId)}`,
+      accessToken
+    );
+  },
+  createCampaignCharacter(
+    accessToken: string,
+    campaignId: string,
+    input: { templateId: string } | CampaignCharacterInput
+  ) {
+    return request<{ character: CampaignCharacter }>(
+      `/campaigns/${encodeURIComponent(campaignId)}/characters`,
+      accessToken,
+      { method: 'POST', body: input }
+    );
+  },
+  updateCampaignCharacter(
+    accessToken: string,
+    campaignId: string,
+    characterId: string,
+    input: Partial<CampaignCharacterInput>
+  ) {
+    return request<{ character: CampaignCharacter }>(
+      `/campaigns/${encodeURIComponent(campaignId)}/characters/${encodeURIComponent(characterId)}`,
+      accessToken,
+      { method: 'PATCH', body: input }
+    );
+  },
+  deleteCampaignCharacter(accessToken: string, campaignId: string, characterId: string) {
+    return request<void>(
+      `/campaigns/${encodeURIComponent(campaignId)}/characters/${encodeURIComponent(characterId)}`,
+      accessToken,
+      { method: 'DELETE' }
     );
   }
 };

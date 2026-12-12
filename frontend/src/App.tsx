@@ -11,6 +11,12 @@ import { WorldsPage, WorldDetailPage, WorldFormPage } from './pages/WorldsPage';
 import { CampaignsPage } from './pages/CampaignsPage';
 import { CampaignDetailPage } from './pages/CampaignDetailPage';
 import { CampaignFormPage } from './pages/CampaignFormPage';
+import {
+  CampaignCharacterDetailPage,
+  CharacterDetailPage,
+  CharacterFormPage,
+  CharactersPage
+} from './pages/CharactersPage';
 
 function AppRoutes() {
   const { loading, sessionError } = useAuth();
@@ -38,6 +44,13 @@ function AppRoutes() {
             <Route path="/campanhas" element={<CampaignsPage />} />
             <Route path="/campanhas/:campaignId" element={<CampaignDetailPage />} />
             <Route path="/campanhas/:campaignId/editar" element={<CampaignFormPage />} />
+            <Route path="/campanhas/:campaignId/personagens/novo" element={<CharacterFormPage />} />
+            <Route path="/campanhas/:campaignId/personagens/:campaignCharacterId" element={<CampaignCharacterDetailPage />} />
+            <Route path="/campanhas/:campaignId/personagens/:campaignCharacterId/editar" element={<CharacterFormPage />} />
+            <Route path="/personagens" element={<CharactersPage />} />
+            <Route path="/personagens/novo" element={<CharacterFormPage />} />
+            <Route path="/personagens/:characterId" element={<CharacterDetailPage />} />
+            <Route path="/personagens/:characterId/editar" element={<CharacterFormPage />} />
             <Route path="/perfil" element={<ProfilePage />} />
           </Route>
         </Route>

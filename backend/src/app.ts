@@ -5,12 +5,14 @@ import { errorHandler } from './middleware/errorHandler.js';
 import { healthRouter } from './routes/health.js';
 import { createMeRouter } from './routes/me.js';
 import { createRpgRouter, type RpgServiceFactory } from './routes/rpg.js';
+import { createCharacterRouter, type CharacterServiceFactory } from './routes/characters.js';
 import type { VerifyAccessToken } from './auth/authVerifier.js';
 
 export function createApp(
   verifyAccessToken: VerifyAccessToken,
   corsOrigin: string,
-  rpgServiceFactory: RpgServiceFactory
+  rpgServiceFactory: RpgServiceFactory,
+  characterServiceFactory: CharacterServiceFactory
 ) {
   const app = express();
   app.disable('x-powered-by');
@@ -28,6 +30,7 @@ export function createApp(
   app.use('/api/v1', healthRouter);
   app.use('/api/v1', createMeRouter(verifyAccessToken));
   app.use('/api/v1', createRpgRouter(verifyAccessToken, rpgServiceFactory));
+  app.use('/api/v1', createCharacterRouter(verifyAccessToken, characterServiceFactory));
   app.use((_request, response) => {
     response.status(404).json({ error: 'Rota não encontrada.' });
   });
