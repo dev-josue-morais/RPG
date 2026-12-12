@@ -54,8 +54,13 @@ begin
   insert into public.profiles (id, display_name)
   values (
     new.id,
-    coalesce(nullif(btrim(new.raw_user_meta_data ->> 'display_name'), ''), 'Aventureiro')
-  );
+    case
+      when char_length(btrim(new.raw_user_meta_data ->> 'display_name')) between 1 and 80
+        then btrim(new.raw_user_meta_data ->> 'display_name')
+      else 'Aventureiro'
+    end
+  )
+  on conflict (id) do nothing;
   return new;
 end;
 $$;
@@ -63,3 +68,17 @@ $$;
 create trigger on_auth_user_created
   after insert on auth.users
   for each row execute function public.handle_new_user();
+
+revoke all on function public.set_profile_updated_at() from public, anon, authenticated;
+revoke all on function public.handle_new_user() from public, anon, authenticated;
+
+insert into public.profiles (id, display_name)
+select
+  u.id,
+  case
+    when char_length(btrim(u.raw_user_meta_data ->> 'display_name')) between 1 and 80
+      then btrim(u.raw_user_meta_data ->> 'display_name')
+    else 'Aventureiro'
+  end
+from auth.users as u
+on conflict (id) do nothing;

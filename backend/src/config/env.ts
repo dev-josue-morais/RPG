@@ -3,7 +3,9 @@ import { z } from 'zod';
 
 const envSchema = z.object({
   SUPABASE_URL: z.string().url(),
-  SUPABASE_ANON_KEY: z.string().min(1),
+  SUPABASE_PUBLISHABLE_KEY: z.string().min(1).refine((value) => !/^sb_secret_/i.test(value), {
+    message: 'Use uma chave publishable; chaves sb_secret_ não são permitidas nesta configuração.'
+  }),
   PORT: z.coerce.number().int().min(1).max(65535).default(3001),
   CORS_ORIGIN: z.string().url().refine((value) => new URL(value).origin === value, {
     message: 'Informe somente a origem do frontend, sem caminho.'

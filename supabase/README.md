@@ -1,0 +1,29 @@
+# Banco de dados
+
+O esquema PostgreSQL é mantido em migrations versionadas em `supabase/migrations`. A ordem atual cria `profiles` e, em seguida, os sistemas de jogo, versões de ruleset e entradas de compêndio. A migration de perfis também cria perfis para usuários Auth existentes, sem substituir registros já existentes.
+
+## Revisão e aplicação
+
+Valide a configuração e revise os arquivos SQL antes de conectar:
+
+```powershell
+npx supabase config validate
+```
+
+Para aplicar em um projeto remoto, autentique e vincule o projeto, confira o histórico e faça uma simulação antes do push:
+
+```powershell
+npx supabase login
+npx supabase link --project-ref <PROJECT_REF>
+npx supabase migration list --remote
+npx supabase db push --dry-run
+npx supabase db push
+```
+
+Não execute `db push` enquanto o histórico remoto não tiver sido comparado com as migrations locais. Se alguma migration já tiver sido aplicada manualmente, reconcilie o histórico explicitamente; não use `--include-all` automaticamente. A migration de perfis pode ser executada em um banco Supabase vazio e seu backfill usa `ON CONFLICT DO NOTHING`.
+
+## Acesso administrativo
+
+As tabelas `game_systems`, `ruleset_versions` e `compendium_entries` permitem leitura pública apenas dos conteúdos publicados. Escritas via `authenticated` são restringidas por RLS à claim confiável `app_metadata.role = 'rpg_admin'`; não use `user_metadata` para autorizar administradores. O backend deve provisionar a claim por um fluxo confiável, fora do cliente.
+
+As migrations revogam explicitamente os privilégios diretos do `service_role` nessas três tabelas; não adicionam grants para essa role. Prefira operações administrativas com um usuário autenticado que tenha a claim administrativa. Se uma automação futura precisar operar com `service_role`, conceda apenas os privilégios de tabela necessários em uma migration revisada e faça a autorização no backend: essa role ignora RLS. Como os triggers de imutabilidade são `SECURITY INVOKER` e bloqueiam linhas de ruleset com `SELECT ... FOR UPDATE`, uma role que execute essas mutações também precisa dos privilégios de leitura e atualização necessários em `ruleset_versions`. A chave `service_role`/`sb_secret_` deve permanecer exclusivamente no servidor e não deve ser adicionada ao frontend.

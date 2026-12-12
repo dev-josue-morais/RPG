@@ -5,14 +5,14 @@
 - `frontend/src/auth`: sessão e autenticação Supabase.
 - `frontend/src/pages`: telas e rotas; `components` contém navegação e controle de acesso.
 - `backend/src/routes`: endpoints versionados; `middleware` protege rotas e centraliza erros.
-- `database/migrations`: esquema PostgreSQL e políticas de acesso. Não há dados fictícios ou seeds nesta etapa.
+- `supabase/migrations`: esquema PostgreSQL e políticas de acesso gerenciados pela Supabase CLI. Não há dados fictícios nesta etapa.
 
-O frontend acessa Supabase Auth e a tabela `profiles` com a chave pública; a API valida tokens usando `auth.getUser(token)` e nunca confia apenas em decodificação local. O endpoint `/me` retorna somente a identidade validada. A chave `service_role` não é necessária nem aceita pela aplicação.
+O frontend acessa Supabase Auth e a tabela `profiles` com a chave `sb_publishable_`; a API valida tokens usando `auth.getUser(token)` e nunca confia apenas em decodificação local. O endpoint `/me` retorna somente a identidade validada. Chaves `sb_secret_` não são necessárias nem aceitas pela configuração da aplicação.
 
 ## Supabase
 
-1. Crie um projeto Supabase e copie a URL e a chave pública anon/publishable.
-2. Aplique a migration `database/migrations/202612120001_create_profiles.sql`.
+1. Crie um projeto Supabase e copie a URL e a chave `sb_publishable_`.
+2. Aplique as migrations versionadas em `supabase/migrations` usando os comandos descritos em `supabase/README.md`.
 3. Em **Authentication → URL Configuration**, defina o endereço local (`http://localhost:5173`) e os endereços de produção permitidos.
 4. Configure `frontend/.env.local` e `backend/.env`, conforme `.env.example`.
 

@@ -7,12 +7,19 @@
     "backend"
   ],
   "scripts": {
-    "dev:frontend": "npm run dev --workspace frontend",
-    "dev:backend": "npm run dev --workspace backend",
-    "build": "npm run build --workspace backend && npm run build --workspace frontend",
-    "test": "npm test --workspace backend"
+    "dev:frontend": "npm run dev --workspace=frontend",
+    "dev:backend": "npm run dev --workspace=backend",
+    "build": "npm run build --workspace=backend && npm run build --workspace=frontend",
+    "front": "npm run preview --workspace=frontend",
+    "back": "npm run start --workspace=backend",
+    "start:frontend": "npm run preview --workspace=frontend",
+    "start:backend": "npm run start --workspace=backend",
+    "test": "npm test --workspace=backend"
   },
   "allowScripts": {
     "esbuild@0.28.2": true
+  },
+  "devDependencies": {
+    "supabase": "^3.6.0"
   }
 }
