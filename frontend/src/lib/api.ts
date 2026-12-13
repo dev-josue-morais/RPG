@@ -156,6 +156,45 @@ export interface CampaignCharacterInput {
   status: CampaignCharacterStatus;
 }
 
+export interface GameRoll {
+  id: string;
+  campaignId: string;
+  characterId: string | null;
+  userId: string;
+  userDisplayName: string;
+  rulesetVersionId: string | null;
+  rollType: 'roll' | 'check';
+  expression: string;
+  individualResults: number[];
+  modifier: number;
+  total: number;
+  difficulty: number | null;
+  outcome: 'success' | 'failure' | null;
+  metadata: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface CharacterCheck {
+  characterId: string;
+  kind: 'attribute' | 'skill' | 'resistance';
+  attribute: string;
+  dice: { expression: string; rolls: number[]; modifier: number; total: number };
+  baseValue: number;
+  modifiers: number;
+  finalResult: number;
+  difficulty: number;
+  success: boolean;
+  margin: number;
+  outcome: 'success' | 'failure';
+  rulesetVersionId: string;
+}
+
+export interface CheckAvailability {
+  available: boolean;
+  adapterId: string | null;
+  experimental: boolean;
+}
+
 export class ApiRequestError extends Error {
   constructor(
     message: string,
@@ -299,6 +338,43 @@ export const rpgApi = {
       `/campaigns/${encodeURIComponent(campaignId)}/characters/${encodeURIComponent(characterId)}`,
       accessToken,
       { method: 'DELETE' }
+    );
+  },
+  rollDice(accessToken: string, campaignId: string, expression: string) {
+    return request<{ roll: GameRoll }>(
+      `/campaigns/${encodeURIComponent(campaignId)}/rolls`,
+      accessToken,
+      { method: 'POST', body: { expression } }
+    );
+  },
+  checkAvailability(accessToken: string, campaignId: string) {
+    return request<CheckAvailability>(
+      `/campaigns/${encodeURIComponent(campaignId)}/checks/availability`,
+      accessToken
+    );
+  },
+  runCharacterCheck(
+    accessToken: string,
+    campaignId: string,
+    input: {
+      characterId: string;
+      kind?: 'attribute' | 'skill' | 'resistance';
+      attribute: string;
+      difficulty: number;
+      diceExpression?: string;
+    }
+  ) {
+    return request<{ check: CharacterCheck; roll: GameRoll }>(
+      `/campaigns/${encodeURIComponent(campaignId)}/checks`,
+      accessToken,
+      { method: 'POST', body: input }
+    );
+  },
+  listGameRolls(accessToken: string, campaignId: string, pagination: { limit: number; offset: number }) {
+    const query = new URLSearchParams({ limit: String(pagination.limit), offset: String(pagination.offset) });
+    return request<Page<GameRoll>>(
+      `/campaigns/${encodeURIComponent(campaignId)}/rolls?${query}`,
+      accessToken
     );
   }
 };

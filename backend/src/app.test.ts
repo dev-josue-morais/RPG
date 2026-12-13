@@ -3,6 +3,9 @@ import { beforeEach, describe, it } from 'node:test';
 import request from 'supertest';
 import { createApp } from './app.js';
 import { ApiError } from './errors/ApiError.js';
+import { rollDice } from './engine/dice/roller.js';
+import type { RpgEngineService, RollPagination } from './engine/engineService.js';
+import type { CheckInput, GameRollRecord, RollInput } from './engine/types.js';
 import type {
   CampaignCharacterCreateInput,
   CampaignCharacterInput,
@@ -206,6 +209,7 @@ const campaigns = new Map<string, { record: CampaignRecord; ownerId: string }>()
 const memberships = new Set<string>();
 const templates = new Map<string, { record: CharacterTemplateRecord; ownerId: string }>();
 const campaignCharacters = new Map<string, { record: CampaignCharacterRecord; ownerId: string }>();
+const gameRolls = new Map<string, GameRollRecord[]>();
 
 class FakeCharacterService implements CharacterService {
   constructor(private readonly userId: string) {}
@@ -379,7 +383,61 @@ const app = createApp(async (token) => {
   worlds,
   campaigns,
   memberships
-), (token) => new FakeCharacterService(token === 'other-test-token' ? otherPlayerId : playerId));
+), (token) => new FakeCharacterService(token === 'other-test-token' ? otherPlayerId : playerId), (token) => {
+  const userId = token === 'other-test-token' ? otherPlayerId : playerId;
+  const requireMembership = (campaignId: string) => {
+    if (!memberships.has(`${campaignId}:${userId}`)) {
+      throw new ApiError(404, 'Campanha não encontrada ou sem acesso.');
+    }
+  };
+  const service: RpgEngineService = {
+    async roll(campaignId: string, actorId: string, input: RollInput) {
+      requireMembership(campaignId);
+      const result = rollDice(input.expression, () => 0.5);
+      const record: GameRollRecord = {
+        id: crypto.randomUUID(),
+        campaignId,
+        characterId: null,
+        userId: actorId,
+        userDisplayName: actorId === playerId ? 'Jogador' : 'Outro jogador',
+        rulesetVersionId: null,
+        rollType: 'roll',
+        expression: result.expression,
+        individualResults: result.rolls,
+        modifier: result.modifier,
+        total: result.total,
+        difficulty: null,
+        outcome: null,
+        metadata: {},
+        createdAt: new Date().toISOString()
+      };
+      gameRolls.set(campaignId, [record, ...(gameRolls.get(campaignId) ?? [])]);
+      return { roll: record };
+    },
+    async check(campaignId: string, _actorId: string, input: CheckInput) {
+      requireMembership(campaignId);
+      if (![...campaignCharacters.values()].some((entry) =>
+        entry.record.id === input.characterId && entry.record.campaignId === campaignId
+      )) {
+        throw new ApiError(404, 'Personagem não encontrado nesta campanha ou sem acesso.');
+      }
+      throw new ApiError(422, 'Testes automáticos de regras estão indisponíveis para o ruleset desta campanha.');
+    },
+    async getCheckAvailability(campaignId: string) {
+      requireMembership(campaignId);
+      return { available: false, adapterId: null, experimental: false };
+    },
+    async listRolls(campaignId: string, pagination: RollPagination) {
+      requireMembership(campaignId);
+      const records = gameRolls.get(campaignId) ?? [];
+      return {
+        items: records.slice(pagination.offset, pagination.offset + pagination.limit),
+        pagination: { ...pagination, total: records.length }
+      };
+    }
+  };
+  return service;
+});
 
 async function createTestCampaign() {
   const worldResponse = await request(app)
@@ -405,6 +463,7 @@ describe('API v1', () => {
     memberships.clear();
     templates.clear();
     campaignCharacters.clear();
+    gameRolls.clear();
   });
 
   it('responde ao health check sem autenticação', async () => {
@@ -745,5 +804,109 @@ describe('API v1', () => {
       .delete(`/api/v1/campaigns/${campaignId}/characters/${instanceId}`)
       .set('Authorization', 'Bearer valid-test-token');
     assert.equal(removed.status, 204);
+  });
+
+  it('valida, registra e pagina rolagens sem aceitar resultados enviados pelo cliente', async () => {
+    const campaignResponse = await createTestCampaign();
+    const campaignId = campaignResponse.body.campaign.id as string;
+    const headers = { Authorization: 'Bearer valid-test-token' };
+    const unauthenticated = await request(app)
+      .post(`/api/v1/campaigns/${campaignId}/rolls`)
+      .send({ expression: '1d20' });
+    assert.equal(unauthenticated.status, 401);
+
+    const invalidExpression = await request(app)
+      .post(`/api/v1/campaigns/${campaignId}/rolls`)
+      .set(headers)
+      .send({ expression: '1d3' });
+    assert.equal(invalidExpression.status, 400);
+
+    const forgedResult = await request(app)
+      .post(`/api/v1/campaigns/${campaignId}/rolls`)
+      .set(headers)
+      .send({ expression: '1d4+2', total: 999, rolls: [999] });
+    assert.equal(forgedResult.status, 400);
+
+    const first = await request(app)
+      .post(`/api/v1/campaigns/${campaignId}/rolls`)
+      .set(headers)
+      .send({ expression: '1d4+2' });
+    assert.equal(first.status, 201);
+    assert.deepEqual(first.body.roll.individualResults, [3]);
+    assert.equal(first.body.roll.total, 5);
+    assert.equal(first.body.roll.modifier, 2);
+
+    await request(app)
+      .post(`/api/v1/campaigns/${campaignId}/rolls`)
+      .set(headers)
+      .send({ expression: '2d6' });
+    const history = await request(app)
+      .get(`/api/v1/campaigns/${campaignId}/rolls?limit=1&offset=0`)
+      .set(headers);
+    assert.equal(history.status, 200);
+    assert.equal(history.body.pagination.total, 2);
+    assert.equal(history.body.items.length, 1);
+    assert.equal(history.body.items[0].expression, '2d6');
+    assert.equal(history.body.items[0].userId, playerId);
+
+    const inaccessible = await request(app)
+      .get(`/api/v1/campaigns/${campaignId}/rolls`)
+      .set({ Authorization: 'Bearer other-test-token' });
+    assert.equal(inaccessible.status, 404);
+  });
+
+  it('mantém testes automáticos indisponíveis sem adaptador e valida o vínculo do personagem', async () => {
+    const campaignResponse = await createTestCampaign();
+    const campaignId = campaignResponse.body.campaign.id as string;
+    const characterResponse = await request(app)
+      .post(`/api/v1/campaigns/${campaignId}/characters`)
+      .set('Authorization', 'Bearer valid-test-token')
+      .send({ name: 'Personagem de teste', attributes: { vigor: 4 } });
+    const characterId = characterResponse.body.character.id as string;
+    const headers = { Authorization: 'Bearer valid-test-token' };
+    const availability = await request(app)
+      .get(`/api/v1/campaigns/${campaignId}/checks/availability`)
+      .set(headers);
+    assert.deepEqual(availability.body, { available: false, adapterId: null, experimental: false });
+
+    const missingCharacter = await request(app)
+      .post(`/api/v1/campaigns/${campaignId}/checks`)
+      .set(headers)
+      .send({
+        characterId: '00000000-0000-4000-8000-000000000099',
+        attribute: 'vigor',
+        difficulty: 10
+      });
+    assert.equal(missingCharacter.status, 404);
+
+    const unavailableCheck = await request(app)
+      .post(`/api/v1/campaigns/${campaignId}/checks`)
+      .set(headers)
+      .send({ characterId, attribute: 'vigor', difficulty: 10 });
+    assert.equal(unavailableCheck.status, 422);
+
+    const otherCampaign = await createTestCampaign();
+    const crossCampaignCharacter = await request(app)
+      .post(`/api/v1/campaigns/${otherCampaign.body.campaign.id}/checks`)
+      .set(headers)
+      .send({ characterId, attribute: 'vigor', difficulty: 10 });
+    assert.equal(crossCampaignCharacter.status, 404);
+
+    const forgedCheckValues = await request(app)
+      .post(`/api/v1/campaigns/${campaignId}/checks`)
+      .set(headers)
+      .send({
+        characterId: '00000000-0000-4000-8000-000000000099',
+        attribute: 'vigor',
+        difficulty: 10,
+        baseValue: 100,
+        modifier: 100
+      });
+    assert.equal(forgedCheckValues.status, 400);
+
+    const inaccessible = await request(app)
+      .get(`/api/v1/campaigns/${otherCampaign.body.campaign.id}/rolls`)
+      .set({ Authorization: 'Bearer other-test-token' });
+    assert.equal(inaccessible.status, 404);
   });
 });

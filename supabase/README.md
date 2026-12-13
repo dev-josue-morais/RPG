@@ -6,6 +6,8 @@ A migration de mundos e campanhas referencia sistemas e versões de ruleset publ
 
 A migration de personagens depende de `campaigns` e `campaign_members`. Ela separa modelos privados (`character_templates`) das fichas usadas na campanha (`campaign_characters`), que são snapshots independentes. RLS limita os modelos ao proprietário e as fichas da campanha aos participantes; somente o proprietário de cada ficha pode editá-la ou removê-la.
 
+A migration do motor cria `game_rolls` com integridade referencial e leitura restrita aos participantes da campanha. O papel `authenticated` não pode inserir, editar ou excluir resultados; somente o backend, usando `SUPABASE_SECRET_KEY`, pode inserir registros. O backend valida a associação do usuário e da ficha antes de gravar. Mantenha essa chave exclusivamente no servidor.
+
 ## Revisão e aplicação
 
 Valide a configuração e revise os arquivos SQL antes de conectar:

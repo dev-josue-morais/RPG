@@ -5,6 +5,7 @@ import { loadEnv } from './env.js';
 const validConfig = {
   SUPABASE_URL: 'https://example.supabase.co',
   SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test',
+  SUPABASE_SECRET_KEY: 'sb_secret_server_only_test',
   CORS_ORIGIN: 'http://localhost:5173'
 };
 
