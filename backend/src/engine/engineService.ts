@@ -4,6 +4,8 @@ import { ApiError } from '../errors/ApiError.js';
 import { rollDice } from './dice/roller.js';
 import { runCharacterCheck } from './checks/checkRunner.js';
 import { RulesValidationError, type CheckInput, type CheckResult, type GameRollRecord, type RollInput, type RulesAdapter } from './types.js';
+import { resolveRulesAdapter } from './rules/adapterRegistry.js';
+import type { RuleCheckOptions } from './types.js';
 
 export interface RollPagination {
   limit: number;
@@ -18,7 +20,12 @@ export interface RollPage {
 export interface RpgEngineService {
   roll(campaignId: string, userId: string, input: RollInput): Promise<{ roll: GameRollRecord }>;
   check(campaignId: string, userId: string, input: CheckInput): Promise<{ check: CheckResult; roll: GameRollRecord }>;
-  getCheckAvailability(campaignId: string): Promise<{ available: boolean; adapterId: string | null; experimental: boolean }>;
+  getCheckAvailability(campaignId: string): Promise<{
+    available: boolean;
+    adapterId: string | null;
+    experimental: boolean;
+    options: RuleCheckOptions | null;
+  }>;
   listRolls(campaignId: string, pagination: RollPagination): Promise<RollPage>;
 }
 
@@ -32,7 +39,19 @@ interface CampaignCharacterRow {
   id: string;
   campaign_id: string;
   name: string;
+  level: number | null;
   attributes: Record<string, unknown>;
+}
+
+interface GameSystemRow {
+  slug: string;
+  is_published: boolean;
+}
+
+interface RulesetVersionRow {
+  version_key: string;
+  system_data: Record<string, unknown>;
+  status: string;
 }
 
 interface GameRollRow {
@@ -94,6 +113,42 @@ export function createRpgEngineService(
     if (error) databaseFailure('load campaign for game engine', error);
     if (!data) throw new ApiError(404, 'Campanha não encontrada ou sem acesso.');
     return data as CampaignRow;
+  }
+
+  async function getAdapter(campaign: CampaignRow) {
+    const injected = adapters.find((candidate) =>
+      candidate.systemId === campaign.game_system_id
+      && candidate.rulesetVersionId === campaign.ruleset_version_id
+    );
+    if (injected) return injected;
+
+    const [{ data: system, error: systemError }, { data: version, error: versionError }] = await Promise.all([
+      userClient.from('game_systems')
+        .select('slug,is_published')
+        .eq('id', campaign.game_system_id)
+        .maybeSingle(),
+      userClient.from('ruleset_versions')
+        .select('version_key,system_data,status')
+        .eq('id', campaign.ruleset_version_id)
+        .eq('game_system_id', campaign.game_system_id)
+        .maybeSingle()
+    ]);
+    if (systemError) databaseFailure('load campaign game system', systemError);
+    if (versionError) databaseFailure('load campaign ruleset version', versionError);
+    if (!system || !version || !system.is_published || version.status !== 'published') return null;
+
+    try {
+      return resolveRulesAdapter({
+        gameSystemId: campaign.game_system_id,
+        gameSystemSlug: (system as GameSystemRow).slug,
+        rulesetVersionId: campaign.ruleset_version_id,
+        versionKey: (version as RulesetVersionRow).version_key,
+        systemData: (version as RulesetVersionRow).system_data
+      });
+    } catch (error) {
+      if (error instanceof RulesValidationError) throw new ApiError(422, error.message);
+      throw error;
+    }
   }
 
   async function getActor(userId: string) {
@@ -161,17 +216,14 @@ export function createRpgEngineService(
     async check(campaignId, userId, input) {
       const campaign = await getCampaign(campaignId);
       const { data: character, error } = await userClient.from('campaign_characters')
-        .select('id,campaign_id,name,attributes')
+        .select('id,campaign_id,name,level,attributes')
         .eq('campaign_id', campaignId)
         .eq('id', input.characterId)
         .maybeSingle();
       if (error) databaseFailure('load campaign character for game check', error);
       if (!character) throw new ApiError(404, 'Personagem não encontrado nesta campanha ou sem acesso.');
 
-      const adapter = adapters.find((candidate) =>
-        candidate.systemId === campaign.game_system_id
-        && candidate.rulesetVersionId === campaign.ruleset_version_id
-      );
+      const adapter = await getAdapter(campaign);
       if (!adapter) {
         throw new ApiError(422, 'Testes automáticos de regras estão indisponíveis para o ruleset desta campanha.');
       }
@@ -181,6 +233,7 @@ export function createRpgEngineService(
       try {
         check = runCharacterCheck(adapter, {
           characterId: actor.id,
+          level: actor.level,
           kind: input.kind ?? 'attribute',
           attribute: input.attribute,
           attributes: actor.attributes,
@@ -211,6 +264,9 @@ export function createRpgEngineService(
           attribute: check.attribute,
           baseValue: check.baseValue,
           modifiers: check.modifiers,
+          modifierBreakdown: check.modifierBreakdown,
+          targetLabel: check.targetLabel,
+          governingAttribute: check.governingAttribute,
           diceTotal: check.dice.total,
           margin: check.margin,
           success: check.success
@@ -221,13 +277,15 @@ export function createRpgEngineService(
 
     async getCheckAvailability(campaignId) {
       const campaign = await getCampaign(campaignId);
-      const adapter = adapters.find((candidate) =>
-        candidate.systemId === campaign.game_system_id
-        && candidate.rulesetVersionId === campaign.ruleset_version_id
-      );
+      const adapter = await getAdapter(campaign);
       return adapter
-        ? { available: true, adapterId: adapter.adapterId, experimental: adapter.experimental }
-        : { available: false, adapterId: null, experimental: false };
+        ? {
+          available: true,
+          adapterId: adapter.adapterId,
+          experimental: adapter.experimental,
+          options: adapter.getCheckOptions()
+        }
+        : { available: false, adapterId: null, experimental: false, options: null };
     },
 
     async listRolls(campaignId, pagination) {

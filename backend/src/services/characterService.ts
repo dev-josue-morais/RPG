@@ -1,5 +1,7 @@
 import type { PostgrestError, SupabaseClient } from '@supabase/supabase-js';
 import { ApiError } from '../errors/ApiError.js';
+import { resolveRulesAdapter } from '../engine/rules/adapterRegistry.js';
+import { RulesValidationError, type RulesAdapter } from '../engine/types.js';
 import type { Page, Pagination } from './rpgService.js';
 
 export interface CharacterFields {
@@ -17,8 +19,8 @@ export interface CharacterFields {
   experience: number | null;
 }
 
-export type CharacterTemplateInput = CharacterFields;
-export type CharacterTemplatePatch = Partial<CharacterFields>;
+export type CharacterTemplateInput = CharacterFields & { rulesetVersionId?: string | null };
+export type CharacterTemplatePatch = Partial<CharacterFields> & { rulesetVersionId?: string | null };
 
 export interface CharacterTemplateRecord extends CharacterFields {
   id: string;
@@ -121,6 +123,26 @@ interface CampaignCharacterRow {
   updated_at: string;
 }
 
+interface RuleSystemRow {
+  id: string;
+  slug: string;
+  is_published: boolean;
+}
+
+interface RulesetRow {
+  id: string;
+  game_system_id: string;
+  version_key: string;
+  status: string;
+  system_data: Record<string, unknown>;
+}
+
+interface CampaignRulesRow {
+  id: string;
+  game_system_id: string;
+  ruleset_version_id: string;
+}
+
 const templateColumns =
   'id,name,description,appearance,background,race,character_class,level,attributes,current_hp,maximum_hp,defense,experience,created_at,updated_at';
 const campaignCharacterColumns =
@@ -179,7 +201,155 @@ function normalizeText(value: string | null | undefined) {
   return value?.trim() || null;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function hasRuleSheet(attributes: Readonly<Record<string, unknown>>) {
+  return attributes.engine !== undefined;
+}
+
+function sameJson(left: unknown, right: unknown) {
+  return JSON.stringify(left) === JSON.stringify(right);
+}
+
 export function createCharacterService(client: SupabaseClient): CharacterService {
+  async function getRulesetAdapter(rulesetVersionId: string): Promise<{
+    adapter: RulesAdapter | null;
+    system: RuleSystemRow;
+    ruleset: RulesetRow;
+  } | null> {
+    const { data: ruleset, error: rulesetError } = await client.from('ruleset_versions')
+      .select('id,game_system_id,version_key,status,system_data')
+      .eq('id', rulesetVersionId)
+      .maybeSingle();
+    if (rulesetError) throwDatabaseError(rulesetError, 'load character ruleset');
+    if (!ruleset || ruleset.status !== 'published') return null;
+
+    const { data: system, error: systemError } = await client.from('game_systems')
+      .select('id,slug,is_published')
+      .eq('id', ruleset.game_system_id)
+      .maybeSingle();
+    if (systemError) throwDatabaseError(systemError, 'load character game system');
+    if (!system || !system.is_published) return null;
+
+    const systemRow = system as RuleSystemRow;
+    const rulesetRow = ruleset as RulesetRow;
+    try {
+      return {
+        system: systemRow,
+        ruleset: rulesetRow,
+        adapter: resolveRulesAdapter({
+        gameSystemId: systemRow.id,
+        gameSystemSlug: systemRow.slug,
+        rulesetVersionId: rulesetRow.id,
+        versionKey: rulesetRow.version_key,
+        systemData: rulesetRow.system_data
+        })
+      };
+    } catch (error) {
+      if (error instanceof RulesValidationError) throw new ApiError(422, error.message);
+      throw error;
+    }
+  }
+
+  async function validateTypedSheet(
+    attributes: Record<string, unknown>,
+    level: number | null,
+    rulesetVersionId: string | null | undefined
+  ) {
+    if (!hasRuleSheet(attributes) && !rulesetVersionId) return attributes;
+    const engine = isRecord(attributes.engine) ? attributes.engine : {};
+    const selectedRulesetId = rulesetVersionId ?? (
+      typeof engine.rulesetVersionId === 'string' ? engine.rulesetVersionId : null
+    );
+    if (!selectedRulesetId) {
+      throw new ApiError(422, 'Selecione uma versão publicada compatível para validar a ficha.');
+    }
+
+    const context = await getRulesetAdapter(selectedRulesetId);
+    if (!context?.adapter) {
+      throw new ApiError(422, 'Esta versão não possui um adaptador de ficha publicado.');
+    }
+    try {
+      context.adapter.validateCharacterSheet(attributes, level);
+    } catch (error) {
+      if (error instanceof RulesValidationError) throw new ApiError(422, error.message);
+      throw error;
+    }
+    return {
+      ...attributes,
+      engine: {
+        ...engine,
+        schemaVersion: 1,
+        gameSystemId: context.system.id,
+        gameSystemSlug: context.system.slug,
+        rulesetVersionId: context.ruleset.id,
+        rulesetVersionKey: context.ruleset.version_key
+      }
+    };
+  }
+
+  async function campaignAdapter(campaignId: string): Promise<{
+    campaign: CampaignRulesRow;
+    adapter: RulesAdapter | null;
+  }> {
+    const { data: campaign, error: campaignError } = await client.from('campaigns')
+      .select('id,game_system_id,ruleset_version_id')
+      .eq('id', campaignId)
+      .maybeSingle();
+    if (campaignError) throwDatabaseError(campaignError, 'load campaign rules for character');
+    if (!campaign) throw new ApiError(404, 'Campanha não encontrada ou sem acesso.');
+
+    const context = await getRulesetAdapter(campaign.ruleset_version_id);
+    if (!context || context.system.id !== campaign.game_system_id) {
+      return { campaign: campaign as CampaignRulesRow, adapter: null };
+    }
+    return { campaign: campaign as CampaignRulesRow, adapter: context.adapter };
+  }
+
+  async function validateCampaignSheet(
+    campaignId: string,
+    attributes: Record<string, unknown>,
+    level: number | null
+  ) {
+    const { campaign, adapter } = await campaignAdapter(campaignId);
+    if (!adapter) {
+      if (!hasRuleSheet(attributes)) return attributes;
+      throw new ApiError(422, 'O ruleset da campanha não possui um adaptador de ficha publicado.');
+    }
+    try {
+      adapter.validateCharacterSheet(attributes, level);
+    } catch (error) {
+      if (error instanceof RulesValidationError) throw new ApiError(422, error.message);
+      throw error;
+    }
+    const systemResult = await client.from('game_systems')
+      .select('slug')
+      .eq('id', campaign.game_system_id)
+      .maybeSingle();
+    if (systemResult.error) throwDatabaseError(systemResult.error, 'load campaign system for character');
+    if (!systemResult.data) throw new ApiError(422, 'O sistema da campanha não está publicado.');
+    const versionResult = await client.from('ruleset_versions')
+      .select('version_key')
+      .eq('id', campaign.ruleset_version_id)
+      .maybeSingle();
+    if (versionResult.error) throwDatabaseError(versionResult.error, 'load campaign ruleset for character');
+    if (!versionResult.data) throw new ApiError(422, 'A versão de regras da campanha não está publicada.');
+    const engine = isRecord(attributes.engine) ? attributes.engine : {};
+    return {
+      ...attributes,
+      engine: {
+        ...engine,
+        schemaVersion: 1,
+        gameSystemId: campaign.game_system_id,
+        gameSystemSlug: systemResult.data.slug,
+        rulesetVersionId: campaign.ruleset_version_id,
+        rulesetVersionKey: versionResult.data.version_key
+      }
+    };
+  }
+
   async function getTemplateUsage(templateIds: string[]) {
     if (templateIds.length === 0) return new Map<string, CharacterCampaignUsage[]>();
 
@@ -253,6 +423,11 @@ export function createCharacterService(client: SupabaseClient): CharacterService
     },
 
     async createTemplate(ownerId, input) {
+      const attributes = await validateTypedSheet(
+        input.attributes,
+        input.level,
+        input.rulesetVersionId
+      );
       const { data, error } = await client.from('character_templates').insert({
         owner_id: ownerId,
         name: input.name,
@@ -262,7 +437,7 @@ export function createCharacterService(client: SupabaseClient): CharacterService
         race: normalizeText(input.race),
         character_class: normalizeText(input.characterClass),
         level: input.level,
-        attributes: input.attributes,
+        attributes,
         current_hp: input.currentHp,
         maximum_hp: input.maximumHp,
         defense: input.defense,
@@ -273,6 +448,27 @@ export function createCharacterService(client: SupabaseClient): CharacterService
     },
 
     async updateTemplate(id, input) {
+      let attributes = input.attributes;
+      if (input.attributes !== undefined || input.level !== undefined || input.rulesetVersionId !== undefined) {
+        const { data: current, error: currentError } = await client.from('character_templates')
+          .select('attributes,level')
+          .eq('id', id)
+          .maybeSingle();
+        if (currentError) throwDatabaseError(currentError, 'load character template before update');
+        if (!current) return null;
+        const currentAttributes = current.attributes as Record<string, unknown>;
+        const effectiveAttributes = input.attributes ?? currentAttributes;
+        const effectiveLevel = input.level !== undefined ? input.level : current.level;
+        const currentEngine = isRecord(currentAttributes.engine) ? currentAttributes.engine : {};
+        const currentRulesetId = typeof currentEngine.rulesetVersionId === 'string'
+          ? currentEngine.rulesetVersionId
+          : null;
+        const requestedRulesetId = input.rulesetVersionId ?? currentRulesetId;
+        attributes = sameJson(effectiveAttributes, currentAttributes) && effectiveLevel === current.level
+          && requestedRulesetId === currentRulesetId
+          ? currentAttributes
+          : await validateTypedSheet(effectiveAttributes, effectiveLevel, requestedRulesetId);
+      }
       const values = {
         ...(input.name !== undefined ? { name: input.name } : {}),
         ...(input.description !== undefined ? { description: normalizeText(input.description) } : {}),
@@ -281,7 +477,7 @@ export function createCharacterService(client: SupabaseClient): CharacterService
         ...(input.race !== undefined ? { race: normalizeText(input.race) } : {}),
         ...(input.characterClass !== undefined ? { character_class: normalizeText(input.characterClass) } : {}),
         ...(input.level !== undefined ? { level: input.level } : {}),
-        ...(input.attributes !== undefined ? { attributes: input.attributes } : {}),
+        ...(attributes !== undefined ? { attributes } : {}),
         ...(input.currentHp !== undefined ? { current_hp: input.currentHp } : {}),
         ...(input.maximumHp !== undefined ? { maximum_hp: input.maximumHp } : {}),
         ...(input.defense !== undefined ? { defense: input.defense } : {}),
@@ -345,6 +541,11 @@ export function createCharacterService(client: SupabaseClient): CharacterService
           .maybeSingle();
         if (templateError) throwDatabaseError(templateError, 'load character template');
         if (!template) throw new ApiError(404, 'Modelo de personagem não encontrado.');
+        const attributes = await validateCampaignSheet(
+          campaignId,
+          template.attributes as Record<string, unknown>,
+          template.level
+        );
         values = {
           campaign_id: campaignId,
           template_id: template.id,
@@ -353,7 +554,7 @@ export function createCharacterService(client: SupabaseClient): CharacterService
           race: template.race,
           character_class: template.character_class,
           level: template.level,
-          attributes: template.attributes,
+          attributes,
           current_hp: template.current_hp,
           maximum_hp: template.maximum_hp,
           defense: template.defense,
@@ -361,6 +562,7 @@ export function createCharacterService(client: SupabaseClient): CharacterService
           status: 'active'
         };
       } else {
+        const attributes = await validateCampaignSheet(campaignId, input.attributes, input.level);
         values = {
           campaign_id: campaignId,
           template_id: null,
@@ -369,7 +571,7 @@ export function createCharacterService(client: SupabaseClient): CharacterService
           race: normalizeText(input.race),
           character_class: normalizeText(input.characterClass),
           level: input.level,
-          attributes: input.attributes,
+          attributes,
           current_hp: input.currentHp,
           maximum_hp: input.maximumHp,
           defense: input.defense,
@@ -388,12 +590,28 @@ export function createCharacterService(client: SupabaseClient): CharacterService
 
     async updateCampaignCharacter(campaignId, characterId, input) {
       if (!await ensureCampaignMember(campaignId)) return null;
+      let attributes = input.attributes;
+      if (input.attributes !== undefined || input.level !== undefined) {
+        const { data: current, error: currentError } = await client.from('campaign_characters')
+          .select('attributes,level')
+          .eq('campaign_id', campaignId)
+          .eq('id', characterId)
+          .maybeSingle();
+        if (currentError) throwDatabaseError(currentError, 'load campaign character before update');
+        if (!current) return null;
+        const currentAttributes = current.attributes as Record<string, unknown>;
+        const effectiveAttributes = input.attributes ?? currentAttributes;
+        const effectiveLevel = input.level !== undefined ? input.level : current.level;
+        attributes = sameJson(effectiveAttributes, currentAttributes) && effectiveLevel === current.level
+          ? currentAttributes
+          : await validateCampaignSheet(campaignId, effectiveAttributes, effectiveLevel);
+      }
       const values = {
         ...(input.name !== undefined ? { name: input.name } : {}),
         ...(input.race !== undefined ? { race: normalizeText(input.race) } : {}),
         ...(input.characterClass !== undefined ? { character_class: normalizeText(input.characterClass) } : {}),
         ...(input.level !== undefined ? { level: input.level } : {}),
-        ...(input.attributes !== undefined ? { attributes: input.attributes } : {}),
+        ...(attributes !== undefined ? { attributes } : {}),
         ...(input.currentHp !== undefined ? { current_hp: input.currentHp } : {}),
         ...(input.maximumHp !== undefined ? { maximum_hp: input.maximumHp } : {}),
         ...(input.defense !== undefined ? { defense: input.defense } : {}),

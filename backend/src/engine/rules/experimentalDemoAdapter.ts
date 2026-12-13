@@ -1,5 +1,7 @@
 import { isValidDiceExpression } from '../dice/roller.js';
 import { RulesValidationError, type CheckRequest, type CheckResult, type DiceResult, type RulesAdapter } from '../types.js';
+import { buildCheckResult } from '../checks/resultBuilder.js';
+import { readCharacterRuleSheet } from '../characters/characterSheet.js';
 
 export class ExperimentalDemoRulesAdapter implements RulesAdapter {
   readonly adapterId = 'experimental-demo';
@@ -11,11 +13,19 @@ export class ExperimentalDemoRulesAdapter implements RulesAdapter {
   ) {}
 
   validateAttributes(attributes: Readonly<Record<string, unknown>>) {
-    for (const [key, value] of Object.entries(attributes)) {
-      if (typeof value === 'number' && !Number.isFinite(value)) {
-        throw new RulesValidationError(`O atributo "${key}" possui um valor inválido.`);
-      }
-    }
+    readCharacterRuleSheet(attributes);
+  }
+
+  validateCharacterSheet(attributes: Readonly<Record<string, unknown>>) {
+    this.validateAttributes(attributes);
+  }
+
+  getCheckOptions() {
+    return {
+      attributes: [],
+      skills: [],
+      resistances: []
+    };
   }
 
   validateAction(action: { kind: 'attribute' | 'skill' | 'resistance'; attribute: string; difficulty: number; diceExpression?: string }) {
@@ -31,7 +41,8 @@ export class ExperimentalDemoRulesAdapter implements RulesAdapter {
   }
 
   executeCheck(request: CheckRequest, roll: (expression: string) => DiceResult): CheckResult {
-    const baseValue = request.attributes[request.attribute];
+    const sheet = readCharacterRuleSheet(request.attributes);
+    const baseValue = sheet.stats[request.attribute];
     if (typeof baseValue !== 'number' || !Number.isSafeInteger(baseValue)) {
       throw new RulesValidationError('O atributo solicitado não existe ou não possui um valor inteiro.');
     }
@@ -40,23 +51,16 @@ export class ExperimentalDemoRulesAdapter implements RulesAdapter {
       ? storedModifier
       : 0;
     const dice = roll(request.diceExpression ?? '1d20');
-    const finalResult = dice.total + baseValue + modifiers;
-    const preliminary: CheckResult = {
-      characterId: request.characterId,
-      kind: request.kind,
-      attribute: request.attribute,
+    const result = buildCheckResult(
+      this,
+      request,
       dice,
+      request.attribute,
+      null,
       baseValue,
-      modifiers,
-      finalResult,
-      difficulty: request.difficulty,
-      success: false,
-      margin: 0,
-      outcome: 'failure',
-      rulesetVersionId: request.rulesetVersionId
-    };
-    const interpreted = this.interpretResult(preliminary);
-    return { ...preliminary, ...interpreted };
+      [{ label: 'Modificador', value: modifiers }]
+    );
+    return result;
   }
 
   interpretResult(result: CheckResult) {

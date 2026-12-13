@@ -10,6 +10,7 @@ export interface DiceResult {
 
 export interface CheckRequest {
   characterId: string;
+  level: number | null;
   kind: CheckKind;
   attribute: string;
   attributes: Readonly<Record<string, unknown>>;
@@ -22,9 +23,12 @@ export interface CheckResult {
   characterId: string;
   kind: CheckKind;
   attribute: string;
+  targetLabel: string;
+  governingAttribute: string | null;
   dice: DiceResult;
   baseValue: number;
   modifiers: number;
+  modifierBreakdown: Array<{ label: string; value: number }>;
   finalResult: number;
   difficulty: number;
   success: boolean;
@@ -39,12 +43,26 @@ export interface RulesAdapter {
   readonly adapterId: string;
   readonly experimental: boolean;
   validateAttributes(attributes: Readonly<Record<string, unknown>>): void;
+  validateCharacterSheet(attributes: Readonly<Record<string, unknown>>, level: number | null): void;
   validateAction(action: { kind: CheckKind; attribute: string; difficulty: number; diceExpression?: string }): void;
+  getCheckOptions(): RuleCheckOptions;
   executeCheck(
     request: CheckRequest,
     roll: (expression: string) => DiceResult
   ): CheckResult;
   interpretResult(result: CheckResult): { success: boolean; margin: number; outcome: 'success' | 'failure' };
+}
+
+export interface RuleCheckOption {
+  key: string;
+  label: string;
+  attributeKey?: string;
+}
+
+export interface RuleCheckOptions {
+  attributes: RuleCheckOption[];
+  skills: RuleCheckOption[];
+  resistances: RuleCheckOption[];
 }
 
 export interface GameRollRecord {

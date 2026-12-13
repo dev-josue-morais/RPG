@@ -3,6 +3,9 @@ import { describe, it } from 'node:test';
 import { runCharacterCheck } from './checks/checkRunner.js';
 import { DiceExpressionError, parseDiceExpression, rollDice } from './dice/roller.js';
 import { ExperimentalDemoRulesAdapter } from './rules/experimentalDemoAdapter.js';
+import { Dnd5e2014Adapter } from './rules/dnd5e2014Adapter.js';
+import { resolveRulesAdapter } from './rules/adapterRegistry.js';
+import { Tormenta20Jda2022Adapter } from './rules/tormenta20Jda2022Adapter.js';
 
 describe('dice roller', () => {
   it('accepts supported dice and returns individual reproducible results', () => {
@@ -59,6 +62,7 @@ describe('generic character checks', () => {
   it('uses the injected adapter formula and reports positive and negative margins', () => {
     const success = runCharacterCheck(adapter, {
       characterId: 'character',
+      level: null,
       kind: 'attribute',
       attribute: 'strength',
       attributes: { strength: 3, modifier: 2 },
@@ -74,6 +78,7 @@ describe('generic character checks', () => {
 
     const failure = runCharacterCheck(adapter, {
       characterId: 'character',
+      level: null,
       kind: 'attribute',
       attribute: 'strength',
       attributes: { strength: 3, modifier: 2 },
@@ -88,6 +93,7 @@ describe('generic character checks', () => {
   it('rejects attributes without stored numeric values and mismatched ruleset versions', () => {
     assert.throws(() => runCharacterCheck(adapter, {
       characterId: 'character',
+      level: null,
       kind: 'attribute',
       attribute: 'strength',
       attributes: {},
@@ -96,11 +102,151 @@ describe('generic character checks', () => {
     }));
     assert.throws(() => runCharacterCheck(adapter, {
       characterId: 'character',
+      level: null,
       kind: 'attribute',
       attribute: 'strength',
       attributes: { strength: 3 },
       difficulty: 10,
       rulesetVersionId: 'another-ruleset'
     }), /não corresponde/);
+  });
+});
+
+describe('D&D 5e 2014 / SRD 5.1 adapter', () => {
+  const adapter = new Dnd5e2014Adapter('dnd-id', 'dnd-ruleset');
+  const stats = {
+    engine: {
+      schemaVersion: 1,
+      stats: { strength: 15, dexterity: 12, constitution: 14, intelligence: 10, wisdom: 8, charisma: 13 },
+      trainedSkills: ['athletics'],
+      trainedResistances: ['strength']
+    }
+  };
+
+  it('calculates ability modifiers, skill proficiency, saving throw proficiency and margins', () => {
+    const skill = runCharacterCheck(adapter, {
+      characterId: 'character',
+      level: 5,
+      kind: 'skill',
+      attribute: 'athletics',
+      attributes: stats,
+      difficulty: 15,
+      rulesetVersionId: 'dnd-ruleset'
+    }, () => 0.45);
+    assert.equal(skill.baseValue, 2);
+    assert.deepEqual(skill.modifierBreakdown, [{ label: 'Proficiência', value: 3 }]);
+    assert.equal(skill.finalResult, 15);
+    assert.equal(skill.success, true);
+    assert.equal(skill.margin, 0);
+
+    const resistance = runCharacterCheck(adapter, {
+      characterId: 'character',
+      level: 5,
+      kind: 'resistance',
+      attribute: 'strength',
+      attributes: stats,
+      difficulty: 16,
+      rulesetVersionId: 'dnd-ruleset'
+    }, () => 0.45);
+    assert.equal(resistance.finalResult, 15);
+    assert.equal(resistance.margin, -1);
+    assert.equal(resistance.success, false);
+  });
+
+  it('rejects unknown check keys, client-controlled formulas and invalid stored training', () => {
+    assert.throws(() => runCharacterCheck(adapter, {
+      characterId: 'character',
+      level: 1,
+      kind: 'attribute',
+      attribute: 'made-up',
+      attributes: stats,
+      difficulty: 10,
+      diceExpression: '1d20+99',
+      rulesetVersionId: 'dnd-ruleset'
+    }), /não pertence/);
+    assert.throws(() => adapter.validateAttributes({
+      engine: { stats: { strength: 15 }, trainedSkills: ['invented-skill'] }
+    }), /não pertence/);
+  });
+
+  it('requires a complete, correctly versioned playable sheet before persistence', () => {
+    assert.doesNotThrow(() => adapter.validateCharacterSheet(stats, 1));
+    assert.throws(() => adapter.validateCharacterSheet({
+      engine: { stats: { strength: 15 }, trainedSkills: [] }
+    }, 1), /seis atributos/);
+    assert.throws(() => adapter.validateCharacterSheet(stats, null), /nível/);
+    assert.throws(() => adapter.validateCharacterSheet({
+      engine: {
+        ...stats.engine,
+        gameSystemId: 'other-system',
+        rulesetVersionId: 'dnd-ruleset'
+      }
+    }, 5), /outro sistema/);
+  });
+});
+
+describe('Tormenta20 Jogo do Ano 2022 adapter', () => {
+  const rulesData = {
+    engine: {
+      profile: 'tormenta20-jda-2022',
+      checkFormula: 'd20+attribute+trainingBonusIfTrained',
+      attributes: { might: 'Força', agility: 'Destreza' },
+      skills: {
+        athletics: { label: 'Atletismo', attributeKey: 'might' }
+      },
+      resistances: {
+        fortitude: { label: 'Fortitude', attributeKey: 'might' }
+      },
+      trainingBonusByLevel: [{ minLevel: 1, bonus: 2 }, { minLevel: 5, bonus: 4 }]
+    }
+  };
+  const adapter = new Tormenta20Jda2022Adapter('t20-id', 't20-ruleset', rulesData);
+
+  it('uses the exact version configuration for a trained check', () => {
+    const result = runCharacterCheck(adapter, {
+      characterId: 'character',
+      level: 5,
+      kind: 'skill',
+      attribute: 'athletics',
+      attributes: {
+        engine: {
+          schemaVersion: 1,
+          stats: { might: 4, agility: 2 },
+          trainedSkills: ['athletics']
+        }
+      },
+      difficulty: 17,
+      rulesetVersionId: 't20-ruleset'
+    }, () => 0.45);
+    assert.equal(result.baseValue, 4);
+    assert.deepEqual(result.modifierBreakdown, [{ label: 'Treinamento', value: 4 }]);
+    assert.equal(result.finalResult, 18);
+    assert.equal(result.margin, 1);
+    assert.equal(result.success, true);
+  });
+
+  it('remains unavailable without a profile and rejects unknown attributes or formulas', () => {
+    assert.equal(resolveRulesAdapter({
+      gameSystemId: 't20-id',
+      gameSystemSlug: 'tormenta-20',
+      rulesetVersionId: 'empty',
+      versionKey: 'jogo-do-ano-2022',
+      systemData: {}
+    }), null);
+    assert.throws(() => adapter.validateAttributes({
+      engine: { stats: { strength: 4 } }
+    }), /atributos ausentes/);
+    assert.throws(() => new Tormenta20Jda2022Adapter('t20-id', 'bad', {
+      engine: { ...rulesData.engine, checkFormula: 'other' }
+    }), /fórmula/);
+  });
+
+  it('requires the complete version-defined attribute set for a playable sheet', () => {
+    assert.doesNotThrow(() => adapter.validateCharacterSheet({
+      engine: { stats: { might: 4, agility: 2 }, trainedSkills: [] }
+    }, 1));
+    assert.throws(() => adapter.validateCharacterSheet({
+      engine: { stats: { might: 4 }, trainedSkills: [] }
+    }, 1), /todos os atributos/);
   });
 });

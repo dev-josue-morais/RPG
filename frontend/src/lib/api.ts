@@ -84,6 +84,8 @@ export interface GameSystem {
 export interface RulesetVersion {
   id: string;
   versionKey: string;
+  adapterId: string | null;
+  options: CheckAvailability['options'];
 }
 
 export interface CharacterFields {
@@ -178,9 +180,12 @@ export interface CharacterCheck {
   characterId: string;
   kind: 'attribute' | 'skill' | 'resistance';
   attribute: string;
+  targetLabel: string;
+  governingAttribute: string | null;
   dice: { expression: string; rolls: number[]; modifier: number; total: number };
   baseValue: number;
   modifiers: number;
+  modifierBreakdown: Array<{ label: string; value: number }>;
   finalResult: number;
   difficulty: number;
   success: boolean;
@@ -193,6 +198,11 @@ export interface CheckAvailability {
   available: boolean;
   adapterId: string | null;
   experimental: boolean;
+  options: {
+    attributes: Array<{ key: string; label: string; attributeKey?: string }>;
+    skills: Array<{ key: string; label: string; attributeKey?: string }>;
+    resistances: Array<{ key: string; label: string; attributeKey?: string }>;
+  } | null;
 }
 
 export class ApiRequestError extends Error {
@@ -285,10 +295,10 @@ export const rpgApi = {
   getCharacter(accessToken: string, id: string) {
     return request<CharacterTemplateDetails>(`/characters/${encodeURIComponent(id)}`, accessToken);
   },
-  createCharacter(accessToken: string, input: CharacterFields) {
+  createCharacter(accessToken: string, input: CharacterFields & { rulesetVersionId?: string | null }) {
     return request<{ character: CharacterTemplate }>('/characters', accessToken, { method: 'POST', body: input });
   },
-  updateCharacter(accessToken: string, id: string, input: Partial<CharacterFields>) {
+  updateCharacter(accessToken: string, id: string, input: Partial<CharacterFields> & { rulesetVersionId?: string | null }) {
     return request<{ character: CharacterTemplate }>(`/characters/${encodeURIComponent(id)}`, accessToken, {
       method: 'PATCH',
       body: input

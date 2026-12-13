@@ -42,7 +42,12 @@ const testSystems: GameSystemRecord[] = [
   { id: systemId, slug: 'test-system', name: 'Sistema de teste', description: null },
   { id: systemWithoutRulesetId, slug: 'system-without-ruleset', name: 'Sem versão jogável', description: null }
 ];
-const testRulesets: RulesetRecord[] = [{ id: rulesetId, versionKey: 'test-version' }];
+const testRulesets: RulesetRecord[] = [{
+  id: rulesetId,
+  versionKey: 'test-version',
+  adapterId: null,
+  options: null
+}];
 
 class FakeRpgService implements RpgService {
   constructor(
@@ -425,7 +430,7 @@ const app = createApp(async (token) => {
     },
     async getCheckAvailability(campaignId: string) {
       requireMembership(campaignId);
-      return { available: false, adapterId: null, experimental: false };
+      return { available: false, adapterId: null, experimental: false, options: null };
     },
     async listRolls(campaignId: string, pagination: RollPagination) {
       requireMembership(campaignId);
@@ -711,6 +716,11 @@ describe('API v1', () => {
       .get(`/api/v1/characters/${characterId}`)
       .set('Authorization', 'Bearer other-test-token');
     assert.equal(thirdParty.status, 404);
+    const thirdPartyEdit = await request(app)
+      .patch(`/api/v1/characters/${characterId}`)
+      .set('Authorization', 'Bearer other-test-token')
+      .send({ name: 'Alteração não autorizada' });
+    assert.equal(thirdPartyEdit.status, 404);
 
     const invalid = await request(app)
       .post('/api/v1/characters')
@@ -741,6 +751,16 @@ describe('API v1', () => {
     assert.equal(linked.status, 201);
     const instanceId = linked.body.character.id as string;
     assert.equal(linked.body.character.templateId, templateId);
+
+    const changedInstanceSheet = await request(app)
+      .patch(`/api/v1/campaigns/${campaignId}/characters/${instanceId}`)
+      .set('Authorization', 'Bearer valid-test-token')
+      .send({ attributes: { foco: 4 } });
+    assert.equal(changedInstanceSheet.status, 200);
+    const unchangedTemplate = await request(app)
+      .get(`/api/v1/characters/${templateId}`)
+      .set('Authorization', 'Bearer valid-test-token');
+    assert.deepEqual(unchangedTemplate.body.character.attributes, { foco: 10 });
 
     const templateDetails = await request(app)
       .get(`/api/v1/characters/${templateId}`)
@@ -867,7 +887,7 @@ describe('API v1', () => {
     const availability = await request(app)
       .get(`/api/v1/campaigns/${campaignId}/checks/availability`)
       .set(headers);
-    assert.deepEqual(availability.body, { available: false, adapterId: null, experimental: false });
+    assert.deepEqual(availability.body, { available: false, adapterId: null, experimental: false, options: null });
 
     const missingCharacter = await request(app)
       .post(`/api/v1/campaigns/${campaignId}/checks`)

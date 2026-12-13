@@ -14,6 +14,7 @@ const pageSchema = z.object({
 const uuidSchema = z.string().uuid();
 const optionalText = (max: number) => z.string().trim().max(max).nullable().optional();
 const optionalInteger = z.number().int().min(-2147483648).max(2147483647).nullable().optional();
+const optionalRulesetVersionId = uuidSchema.nullable().optional();
 const attributesSchema = z.record(z.string(), z.unknown()).default({});
 
 const characterFieldsSchema = z.object({
@@ -24,6 +25,7 @@ const characterFieldsSchema = z.object({
   race: optionalText(100),
   characterClass: optionalText(100),
   level: optionalInteger,
+  rulesetVersionId: optionalRulesetVersionId,
   attributes: attributesSchema,
   currentHp: optionalInteger,
   maximumHp: optionalInteger,
@@ -33,6 +35,7 @@ const characterFieldsSchema = z.object({
 
 const characterCreateSchema = characterFieldsSchema.transform((input) => ({
   ...input,
+  rulesetVersionId: input.rulesetVersionId ?? null,
   description: input.description ?? null,
   appearance: input.appearance ?? null,
   background: input.background ?? null,
@@ -53,6 +56,7 @@ const characterPatchSchema = z.object({
   race: optionalText(100),
   characterClass: optionalText(100),
   level: optionalInteger,
+  rulesetVersionId: optionalRulesetVersionId,
   attributes: z.record(z.string(), z.unknown()).optional(),
   currentHp: optionalInteger,
   maximumHp: optionalInteger,

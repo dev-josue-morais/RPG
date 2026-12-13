@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useAuth } from '../auth/AuthProvider';
-import { rpgApi, type CampaignCharacter, type CharacterCheck, type GameRoll } from '../lib/api';
+import { rpgApi, type CampaignCharacter, type CharacterCheck, type CheckAvailability, type GameRoll } from '../lib/api';
 
 const pageSize = 20;
 
@@ -8,18 +9,35 @@ function messageFrom(reason: unknown) {
   return reason instanceof Error ? reason.message : 'Ocorreu um erro inesperado.';
 }
 
-function numericAttributes(character: CampaignCharacter | undefined) {
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function getCharacterStats(character: CampaignCharacter | undefined) {
   if (!character) return [];
-  return Object.entries(character.attributes)
+  const engine = character.attributes.engine;
+  const source = isRecord(engine) && isRecord(engine.stats)
+    ? engine.stats
+    : character.attributes;
+  return Object.entries(source)
     .filter((entry): entry is [string, number] => typeof entry[1] === 'number' && Number.isSafeInteger(entry[1]));
+}
+
+function getTrainedKeys(character: CampaignCharacter | undefined, kind: 'attribute' | 'skill' | 'resistance') {
+  if (!character || kind === 'attribute') return [];
+  const engine = character.attributes.engine;
+  const field = kind === 'skill' ? 'trainedSkills' : 'trainedResistances';
+  if (!isRecord(engine) || !Array.isArray(engine[field])) return [];
+  return engine[field].filter((key): key is string => typeof key === 'string');
 }
 
 function CheckSummary({ check }: { check: CharacterCheck }) {
   return (
     <div className="rpg-card dice-result" role="status">
       <h3>{check.success ? 'Sucesso' : 'Falha'}</h3>
-      <p>{check.kind === 'attribute' ? 'Atributo' : check.kind === 'skill' ? 'Perícia' : 'Resistência'}: {check.attribute}</p>
-      <p>Dados: [{check.dice.rolls.join(', ')}] · Base: {check.baseValue} · Modificadores: {check.modifiers}</p>
+      <p>{check.kind === 'attribute' ? 'Atributo' : check.kind === 'skill' ? 'Perícia' : 'Resistência'}: {check.targetLabel}</p>
+      <p>Dados: [{check.dice.rolls.join(', ')}] · Base: {check.baseValue}</p>
+      <p>Modificadores: {check.modifierBreakdown.map(({ label, value }) => `${label} ${value >= 0 ? '+' : ''}${value}`).join(', ') || 'nenhum'}</p>
       <p>Resultado {check.finalResult} contra dificuldade {check.difficulty}</p>
       <strong>Margem: {check.margin > 0 ? `+${check.margin}` : check.margin}</strong>
     </div>
@@ -37,8 +55,7 @@ export function CampaignDiceSection({ campaignId }: { campaignId: string }) {
   const [checkKind, setCheckKind] = useState<'attribute' | 'skill' | 'resistance'>('attribute');
   const [attribute, setAttribute] = useState('');
   const [difficulty, setDifficulty] = useState('10');
-  const [diceExpression, setDiceExpression] = useState('');
-  const [availability, setAvailability] = useState<{ available: boolean; experimental: boolean } | null>(null);
+  const [availability, setAvailability] = useState<CheckAvailability | null>(null);
   const [lastRoll, setLastRoll] = useState<GameRoll | null>(null);
   const [lastCheck, setLastCheck] = useState<CharacterCheck | null>(null);
   const [loading, setLoading] = useState(true);
@@ -73,13 +90,16 @@ export function CampaignDiceSection({ campaignId }: { campaignId: string }) {
   }, [session, campaignId, offset, refresh]);
 
   const selectedCharacter = characters.find((character) => character.id === characterId);
-  const availableAttributes = useMemo(() => numericAttributes(selectedCharacter), [selectedCharacter]);
+  const characterStats = useMemo(() => getCharacterStats(selectedCharacter), [selectedCharacter]);
+  const optionGroup = checkKind === 'attribute' ? 'attributes' : checkKind === 'skill' ? 'skills' : 'resistances';
+  const checkOptions = useMemo(() => availability?.options?.[optionGroup] ?? [], [availability, optionGroup]);
+  const trainedKeys = getTrainedKeys(selectedCharacter, checkKind);
 
   useEffect(() => {
-    if (!availableAttributes.some(([key]) => key === attribute)) {
-      setAttribute(availableAttributes[0]?.[0] ?? '');
+    if (!checkOptions.some((option) => option.key === attribute)) {
+      setAttribute(checkOptions[0]?.key ?? '');
     }
-  }, [availableAttributes, attribute]);
+  }, [checkOptions, attribute]);
 
   async function submitRoll() {
     if (!session) return;
@@ -108,8 +128,7 @@ export function CampaignDiceSection({ campaignId }: { campaignId: string }) {
         characterId,
         kind: checkKind,
         attribute,
-        difficulty: Number(difficulty),
-        ...(diceExpression.trim() ? { diceExpression: diceExpression.trim() } : {})
+        difficulty: Number(difficulty)
       });
       setLastCheck(check);
       setOffset(0);
@@ -159,6 +178,11 @@ export function CampaignDiceSection({ campaignId }: { campaignId: string }) {
             <option value="">Selecione um personagem</option>
             {characters.map((character) => <option key={character.id} value={character.id}>{character.name}</option>)}
           </select>
+          {selectedCharacter && (
+            <Link className="card-link" to={`/campanhas/${campaignId}/personagens/${selectedCharacter.id}`}>
+              Abrir ficha de {selectedCharacter.name}
+            </Link>
+          )}
           <label htmlFor={`check-kind-${campaignId}`}>Tipo de teste</label>
           <select
             id={`check-kind-${campaignId}`}
@@ -174,12 +198,24 @@ export function CampaignDiceSection({ campaignId }: { campaignId: string }) {
             id={`check-attribute-${campaignId}`}
             value={attribute}
             onChange={(event) => setAttribute(event.target.value)}
-            disabled={availableAttributes.length === 0}
+            disabled={checkOptions.length === 0}
           >
-            {availableAttributes.length === 0
-              ? <option value="">Sem atributos numéricos</option>
-              : availableAttributes.map(([key]) => <option key={key} value={key}>{key}</option>)}
+            {checkOptions.length === 0
+              ? <option value="">Nenhuma opção disponível</option>
+              : checkOptions.map((option) => (
+                <option key={option.key} value={option.key}>
+                  {option.label}{trainedKeys.includes(option.key) ? ' · treinado' : ''}
+                </option>
+              ))}
           </select>
+          {selectedCharacter && (
+            <div className="form-hint" aria-live="polite">
+              <strong>Atributos da ficha</strong>
+              {characterStats.length
+                ? <p>{characterStats.map(([key, value]) => `${key}: ${value}`).join(' · ')}</p>
+                : <p>A ficha ainda não possui atributos tipados para este teste.</p>}
+            </div>
+          )}
           <label htmlFor={`check-difficulty-${campaignId}`}>Dificuldade</label>
           <input
             id={`check-difficulty-${campaignId}`}
@@ -189,14 +225,6 @@ export function CampaignDiceSection({ campaignId }: { campaignId: string }) {
             step="1"
             value={difficulty}
             onChange={(event) => setDifficulty(event.target.value)}
-          />
-          <label htmlFor={`check-expression-${campaignId}`}>Expressão (definida pelo adaptador)</label>
-          <input
-            id={`check-expression-${campaignId}`}
-            value={diceExpression}
-            maxLength={32}
-            onChange={(event) => setDiceExpression(event.target.value)}
-            placeholder="Deixe vazio para usar o padrão do adaptador"
           />
           <button
             className="button button-primary"
@@ -233,6 +261,7 @@ export function CampaignDiceSection({ campaignId }: { campaignId: string }) {
                 <div>
                   <strong>{roll.expression}</strong>
                   {typeof roll.metadata.characterName === 'string' && <span> · {roll.metadata.characterName}</span>}
+                  {typeof roll.metadata.targetLabel === 'string' && <span> · {roll.metadata.targetLabel}</span>}
                 </div>
                 <p>Dados [{roll.individualResults.join(', ')}] · Modificador {roll.modifier} · Total {roll.total}</p>
                 {roll.difficulty !== null && (

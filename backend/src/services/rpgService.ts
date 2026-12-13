@@ -1,5 +1,7 @@
 import type { PostgrestError, SupabaseClient } from '@supabase/supabase-js';
 import { ApiError } from '../errors/ApiError.js';
+import { resolveRulesAdapter } from '../engine/rules/adapterRegistry.js';
+import { RulesValidationError, type RuleCheckOptions } from '../engine/types.js';
 
 export interface Pagination {
   limit: number;
@@ -70,6 +72,8 @@ export interface GameSystemRecord {
 export interface RulesetRecord {
   id: string;
   versionKey: string;
+  adapterId: string | null;
+  options: RuleCheckOptions | null;
 }
 
 export interface WorldDetails {
@@ -462,7 +466,7 @@ export function createRpgService(client: SupabaseClient): RpgService {
 
     async listPublishedRulesets(gameSystemId) {
       const { data: system, error: systemError } = await client.from('game_systems')
-        .select('id')
+        .select('id,slug')
         .eq('id', gameSystemId)
         .eq('is_published', true)
         .maybeSingle();
@@ -470,12 +474,33 @@ export function createRpgService(client: SupabaseClient): RpgService {
       if (!system) return null;
 
       const { data, error } = await client.from('ruleset_versions')
-        .select('id,version_key')
+        .select('id,version_key,system_data')
         .eq('game_system_id', gameSystemId)
         .eq('status', 'published')
         .order('version_key', { ascending: true });
       if (error) throwDatabaseError(error, 'list published rulesets');
-      return (data ?? []).map((row) => ({ id: row.id, versionKey: row.version_key }));
+      return (data ?? []).map((row) => {
+        try {
+          const adapter = resolveRulesAdapter({
+            gameSystemId,
+            gameSystemSlug: system.slug,
+            rulesetVersionId: row.id,
+            versionKey: row.version_key,
+            systemData: row.system_data
+          });
+          return {
+            id: row.id,
+            versionKey: row.version_key,
+            adapterId: adapter?.adapterId ?? null,
+            options: adapter?.getCheckOptions() ?? null
+          };
+        } catch (error) {
+          if (error instanceof RulesValidationError) {
+            throw new ApiError(422, error.message);
+          }
+          throw error;
+        }
+      });
     }
   };
 }

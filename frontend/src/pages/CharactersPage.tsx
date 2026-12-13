@@ -7,7 +7,9 @@ import {
   type CampaignCharacter,
   type CampaignCharacterStatus,
   type CharacterFields,
-  type CharacterTemplate
+  type CharacterTemplate,
+  type GameSystem,
+  type RulesetVersion
 } from '../lib/api';
 
 const pageSize = 20;
@@ -70,6 +72,58 @@ function readAttributes(value: string): Record<string, unknown> {
   const attributes: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(parsed)) attributes[key] = value;
   return attributes;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function ruleSheetDraft(attributes: Record<string, unknown>) {
+  const engine = isRecord(attributes.engine) ? attributes.engine : {};
+  const stats = isRecord(engine.stats) ? engine.stats : attributes;
+  return {
+    stats: Object.fromEntries(
+      Object.entries(stats)
+        .filter((entry): entry is [string, number] => typeof entry[1] === 'number' && Number.isSafeInteger(entry[1]))
+        .map(([key, value]) => [key, String(value)])
+    ),
+    trainedSkills: Array.isArray(engine.trainedSkills)
+      ? engine.trainedSkills.filter((key): key is string => typeof key === 'string')
+      : [],
+    trainedResistances: Array.isArray(engine.trainedResistances)
+      ? engine.trainedResistances.filter((key): key is string => typeof key === 'string')
+      : [],
+    details: JSON.stringify(isRecord(engine.details) ? engine.details : {}, null, 2)
+  };
+}
+
+function engineMetadata(attributes: Record<string, unknown>) {
+  return isRecord(attributes.engine) ? attributes.engine : {};
+}
+
+function CharacterRuleSheet({ attributes }: { attributes: Record<string, unknown> }) {
+  const draft = ruleSheetDraft(attributes);
+  const engine = engineMetadata(attributes);
+  const entries = Object.entries(draft.stats);
+  if (entries.length === 0 && draft.trainedSkills.length === 0 && draft.trainedResistances.length === 0) {
+    return <pre className="character-attributes">{JSON.stringify(attributes, null, 2)}</pre>;
+  }
+  const details = readAttributes(draft.details);
+  return (
+    <>
+      {typeof engine.gameSystemSlug === 'string' && (
+        <p className="card-meta">
+          {engine.gameSystemSlug}{typeof engine.rulesetVersionKey === 'string' ? ` · ${engine.rulesetVersionKey}` : ''}
+        </p>
+      )}
+      <div className="world-facts">
+        {entries.map(([key, value]) => <div key={key}><span>{key}</span><strong>{value}</strong></div>)}
+      </div>
+      {draft.trainedSkills.length > 0 && <p><strong>Perícias treinadas:</strong> {draft.trainedSkills.join(', ')}</p>}
+      {draft.trainedResistances.length > 0 && <p><strong>Resistências treinadas:</strong> {draft.trainedResistances.join(', ')}</p>}
+      {Object.keys(details).length > 0 && <pre className="character-attributes">{JSON.stringify(details, null, 2)}</pre>}
+    </>
+  );
 }
 
 function templateValues(character: CharacterTemplate): CharacterFormValues {
@@ -158,7 +212,7 @@ export function CharactersPage() {
         <div>
           <p className="eyebrow">FICHAS INDEPENDENTES</p>
           <h1>Meus Personagens</h1>
-          <p className="page-intro">Crie modelos reutilizáveis. Cada uso em uma campanha gera uma ficha separada, sem regras ou cálculos automáticos.</p>
+          <p className="page-intro">Crie modelos reutilizáveis com campos do ruleset publicado. Cada uso em uma campanha gera uma cópia independente.</p>
         </div>
         <Link className="button button-primary" to="/personagens/novo">Criar personagem</Link>
       </div>
@@ -173,8 +227,10 @@ export function CharactersPage() {
       ) : (
         <>
           <div className="rpg-card-grid">
-            {characters.map((character) => (
-              <article className="rpg-card character-card" key={character.id}>
+            {characters.map((character) => {
+              const engine = engineMetadata(character.attributes);
+              return (
+                <article className="rpg-card character-card" key={character.id}>
                 <div className="card-title-row">
                   <h2>{character.name}</h2>
                   <span className="count-badge">{character.campaignCount} {character.campaignCount === 1 ? 'campanha' : 'campanhas'}</span>
@@ -183,6 +239,9 @@ export function CharactersPage() {
                   {[character.race, character.characterClass, character.level === null ? null : `Nível ${character.level}`]
                     .filter(Boolean).join(' · ') || 'Ficha sem campos opcionais preenchidos'}
                 </p>
+                {typeof engine.gameSystemSlug === 'string' && (
+                  <p className="card-meta">{engine.gameSystemSlug}{typeof engine.rulesetVersionKey === 'string' ? ` · ${engine.rulesetVersionKey}` : ''}</p>
+                )}
                 <p>{character.description || 'Modelo independente pronto para ser usado em uma campanha.'}</p>
                 <div className="character-card-actions">
                   <Link className="card-link" to={`/personagens/${character.id}`}>Ver ficha <span aria-hidden="true">→</span></Link>
@@ -190,8 +249,9 @@ export function CharactersPage() {
                     {deletingId === character.id ? 'Excluindo...' : 'Excluir'}
                   </button>
                 </div>
-              </article>
-            ))}
+                </article>
+              );
+            })}
           </div>
           <div className="pagination">
             <button className="button button-secondary" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - pageSize))}>Anterior</button>
@@ -211,6 +271,15 @@ export function CharacterFormPage() {
   const isCampaignCharacter = Boolean(campaignId);
   const editing = isCampaignCharacter ? Boolean(campaignCharacterId) : Boolean(characterId);
   const [form, setForm] = useState<CharacterFormValues>(emptyForm);
+  const [gameSystems, setGameSystems] = useState<GameSystem[]>([]);
+  const [rulesets, setRulesets] = useState<RulesetVersion[]>([]);
+  const [gameSystemId, setGameSystemId] = useState('');
+  const [rulesetVersionId, setRulesetVersionId] = useState('');
+  const [stats, setStats] = useState<Record<string, string>>({});
+  const [trainedSkills, setTrainedSkills] = useState<string[]>([]);
+  const [trainedResistances, setTrainedResistances] = useState<string[]>([]);
+  const [details, setDetails] = useState('{}');
+  const [rulesLoading, setRulesLoading] = useState(false);
   const [loading, setLoading] = useState(editing);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -220,14 +289,25 @@ export function CharacterFormPage() {
     if (!session || !editing) return;
     const load = isCampaignCharacter && campaignCharacterId
       ? rpgApi.getCampaignCharacter(session.access_token, campaignId, campaignCharacterId)
-          .then(({ character }) => ({ values: campaignValues(character) }))
+          .then(({ character }) => ({ values: campaignValues(character), attributes: character.attributes }))
       : characterId
         ? rpgApi.getCharacter(session.access_token, characterId)
-            .then(({ character }) => ({ values: templateValues(character) }))
+            .then(({ character }) => ({ values: templateValues(character), attributes: character.attributes }))
         : Promise.reject(new Error('Personagem não encontrado.'));
     void load
-      .then(({ values }) => {
-        if (active) setForm(values);
+      .then(({ values, attributes }) => {
+        if (!active) return;
+        setForm(values);
+        const draft = ruleSheetDraft(attributes);
+        setStats(draft.stats);
+        setTrainedSkills(draft.trainedSkills);
+        setTrainedResistances(draft.trainedResistances);
+        setDetails(draft.details);
+        if (!isCampaignCharacter) {
+          const engine = engineMetadata(attributes);
+          setGameSystemId(typeof engine.gameSystemId === 'string' ? engine.gameSystemId : '');
+          setRulesetVersionId(typeof engine.rulesetVersionId === 'string' ? engine.rulesetVersionId : '');
+        }
       })
       .catch((reason: unknown) => {
         if (active) setError(messageFrom(reason));
@@ -238,8 +318,74 @@ export function CharacterFormPage() {
     return () => { active = false; };
   }, [session, editing, isCampaignCharacter, campaignId, campaignCharacterId, characterId]);
 
+  useEffect(() => {
+    let active = true;
+    if (!session) return;
+    void Promise.all([
+      rpgApi.listGameSystems(session.access_token),
+      isCampaignCharacter ? rpgApi.getCampaign(session.access_token, campaignId) : Promise.resolve(null)
+    ])
+      .then(([systemsResult, campaignResult]) => {
+        if (!active) return;
+        setGameSystems(systemsResult.items);
+        if (campaignResult) {
+          setGameSystemId(campaignResult.campaign.gameSystemId);
+          setRulesetVersionId(campaignResult.campaign.rulesetVersionId);
+        } else if (!editing) {
+          setGameSystemId((current) => current || systemsResult.items[0]?.id || '');
+        }
+      })
+      .catch((reason: unknown) => {
+        if (active) setError(messageFrom(reason));
+      });
+    return () => { active = false; };
+  }, [session, isCampaignCharacter, campaignId, editing]);
+
+  useEffect(() => {
+    let active = true;
+    if (!session || !gameSystemId) {
+      setRulesets([]);
+      setRulesLoading(false);
+      return () => { active = false; };
+    }
+    setRulesLoading(true);
+    void rpgApi.listRulesets(session.access_token, gameSystemId)
+      .then(({ items }) => {
+        if (!active) return;
+        setRulesets(items);
+      })
+      .catch((reason: unknown) => {
+        if (active) setError(messageFrom(reason));
+      })
+      .finally(() => {
+        if (active) setRulesLoading(false);
+      });
+    return () => { active = false; };
+  }, [session, gameSystemId]);
+
   function setField(field: keyof CharacterFormValues, value: string) {
     setForm((current) => ({ ...current, [field]: value }));
+  }
+
+  function changeRulesetSystem(id: string) {
+    setGameSystemId(id);
+    setRulesetVersionId('');
+    setStats({});
+    setTrainedSkills([]);
+    setTrainedResistances([]);
+    setDetails('{}');
+  }
+
+  function changeRulesetVersion(id: string) {
+    setRulesetVersionId(id);
+    setStats({});
+    setTrainedSkills([]);
+    setTrainedResistances([]);
+    setDetails('{}');
+  }
+
+  function toggleTraining(current: string[], key: string, checked: boolean) {
+    return checked ? [...new Set([...current, key])] : current.filter((entry) => entry !== key);
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -259,6 +405,37 @@ export function CharacterFormPage() {
         defense: numberValue(form.defense),
         experience: numberValue(form.experience)
       };
+      const selectedRuleset = rulesets.find((ruleset) => ruleset.id === rulesetVersionId);
+      if (selectedRuleset?.options) {
+        const typedStats: Record<string, number> = {};
+        for (const option of selectedRuleset.options.attributes) {
+          const value = stats[option.key];
+          if (!value?.trim()) throw new Error(`Preencha o atributo ${option.label}.`);
+          const parsed = Number(value);
+          if (!Number.isSafeInteger(parsed)) throw new Error(`${option.label} deve ser um número inteiro.`);
+          typedStats[option.key] = parsed;
+        }
+        const parsedDetails = readAttributes(details);
+        const existingEngine = engineMetadata(common.attributes);
+        const {
+          gameSystemId: _oldSystemId,
+          gameSystemSlug: _oldSystemSlug,
+          rulesetVersionId: _oldRulesetVersionId,
+          rulesetVersionKey: _oldRulesetVersionKey,
+          ...otherEngineData
+        } = existingEngine;
+        common.attributes = {
+          ...common.attributes,
+          engine: {
+            ...otherEngineData,
+            schemaVersion: 1,
+            stats: typedStats,
+            trainedSkills,
+            trainedResistances,
+            details: parsedDetails
+          }
+        };
+      }
       if (isCampaignCharacter) {
         const input = {
           ...common,
@@ -273,11 +450,12 @@ export function CharacterFormPage() {
           navigate(`/campanhas/${campaignId}/personagens/${character.id}`, { replace: true });
         }
       } else {
-        const input: CharacterFields = {
+        const input: CharacterFields & { rulesetVersionId: string | null } = {
           ...common,
           description: form.description.trim() || null,
           appearance: form.appearance.trim() || null,
-          background: form.background.trim() || null
+          background: form.background.trim() || null,
+          rulesetVersionId: rulesetVersionId || null
         };
         const { character } = editing && characterId
           ? await rpgApi.updateCharacter(session.access_token, characterId, input)
@@ -296,6 +474,11 @@ export function CharacterFormPage() {
     : characterId ? `/personagens/${characterId}` : '/personagens';
 
   if (loading) return <p className="notice" role="status">Carregando ficha...</p>;
+  const selectedSystem = gameSystems.find((system) => system.id === gameSystemId);
+  const selectedRuleset = rulesets.find((ruleset) => ruleset.id === rulesetVersionId);
+  const ruleOptions = selectedRuleset?.options ?? null;
+  const missingNewModelRules = !isCampaignCharacter && !editing && (!rulesetVersionId || !ruleOptions);
+  const unsupportedSelectedRules = !isCampaignCharacter && Boolean(rulesetVersionId) && !ruleOptions;
 
   return (
     <section className="rpg-page">
@@ -316,6 +499,108 @@ export function CharacterFormPage() {
           <label htmlFor="character-background">História e antecedentes</label>
           <textarea id="character-background" value={form.background} onChange={(event) => setField('background', event.target.value)} maxLength={10000} rows={5} />
         </>}
+        <fieldset className="character-sheet-section">
+          <legend>Sistema e versão</legend>
+          {isCampaignCharacter ? (
+            <p className="form-hint">
+              {selectedSystem?.name ?? 'Sistema da campanha'} · {selectedRuleset?.versionKey ?? 'Versão definida pela campanha'}
+            </p>
+          ) : (
+            <>
+              <label htmlFor="character-game-system">Sistema de RPG</label>
+              <select id="character-game-system" value={gameSystemId} onChange={(event) => changeRulesetSystem(event.target.value)}>
+                <option value="">Selecione um sistema</option>
+                {gameSystems.map((system) => <option key={system.id} value={system.id}>{system.name}</option>)}
+              </select>
+              <label htmlFor="character-ruleset-version">Versão publicada</label>
+              <select
+                id="character-ruleset-version"
+                value={rulesetVersionId}
+                onChange={(event) => changeRulesetVersion(event.target.value)}
+                disabled={!gameSystemId || rulesLoading}
+              >
+                <option value="">Selecione uma versão</option>
+                {rulesets.map((ruleset) => (
+                  <option key={ruleset.id} value={ruleset.id}>
+                    {ruleset.versionKey}{ruleset.options ? '' : ' · ficha automática indisponível'}
+                  </option>
+                ))}
+              </select>
+            </>
+          )}
+          {rulesLoading && <p className="form-hint" role="status">Carregando campos do ruleset...</p>}
+          {rulesetVersionId && !ruleOptions && (
+            <p className="form-hint" role="status">
+              Esta versão não oferece um adaptador validado para montar a ficha. Não serão presumidos atributos ou perícias.
+            </p>
+          )}
+          {ruleOptions ? (
+            <>
+              <h2>Atributos</h2>
+              <div className="world-facts">
+                {ruleOptions.attributes.map((option) => (
+                  <div key={option.key}><span>{option.label}</span><strong>{stats[option.key] || '—'}</strong></div>
+                ))}
+              </div>
+              <div className="form-columns">
+                {ruleOptions.attributes.map((option) => (
+                  <div key={option.key}>
+                    <label htmlFor={`sheet-stat-${option.key}`}>{option.label}</label>
+                    <input
+                      id={`sheet-stat-${option.key}`}
+                      type="number"
+                      step="1"
+                      min={selectedSystem?.slug === 'dnd-5e' ? 1 : undefined}
+                      max={selectedSystem?.slug === 'dnd-5e' ? 30 : undefined}
+                      value={stats[option.key] ?? ''}
+                      onChange={(event) => setStats((current) => ({ ...current, [option.key]: event.target.value }))}
+                      required
+                    />
+                  </div>
+                ))}
+              </div>
+              <h2>Perícias treinadas</h2>
+              <div className="character-training-list">
+                {ruleOptions.skills.map((option) => (
+                  <label key={option.key}>
+                    <input
+                      type="checkbox"
+                      checked={trainedSkills.includes(option.key)}
+                      onChange={(event) => setTrainedSkills((current) => toggleTraining(current, option.key, event.target.checked))}
+                    />
+                    {option.label}
+                  </label>
+                ))}
+              </div>
+              <h2>Resistências treinadas</h2>
+              <div className="character-training-list">
+                {ruleOptions.resistances.map((option) => (
+                  <label key={option.key}>
+                    <input
+                      type="checkbox"
+                      checked={trainedResistances.includes(option.key)}
+                      onChange={(event) => setTrainedResistances((current) => toggleTraining(current, option.key, event.target.checked))}
+                    />
+                    {option.label}
+                  </label>
+                ))}
+              </div>
+              <label htmlFor="character-system-details">Informações adicionais do sistema (JSON)</label>
+              <textarea
+                id="character-system-details"
+                value={details}
+                onChange={(event) => setDetails(event.target.value)}
+                rows={4}
+                spellCheck={false}
+              />
+            </>
+          ) : (
+            <>
+              <label htmlFor="character-attributes">Dados legados da ficha (JSON)</label>
+              <textarea id="character-attributes" value={form.attributes} onChange={(event) => setField('attributes', event.target.value)} rows={6} spellCheck={false} />
+            </>
+          )}
+        </fieldset>
         <div className="form-columns">
           <div>
             <label htmlFor="character-race">Raça / origem</label>
@@ -326,11 +611,17 @@ export function CharacterFormPage() {
             <input id="character-class" value={form.characterClass} onChange={(event) => setField('characterClass', event.target.value)} maxLength={100} />
           </div>
         </div>
-        <label htmlFor="character-level">Nível (opcional)</label>
-        <input id="character-level" type="number" step="1" value={form.level} onChange={(event) => setField('level', event.target.value)} />
-        <label htmlFor="character-attributes">Atributos (objeto JSON)</label>
-        <textarea id="character-attributes" value={form.attributes} onChange={(event) => setField('attributes', event.target.value)} rows={5} spellCheck={false} />
-        <p className="form-hint">Os campos são armazenados como informados. Nenhum cálculo de regras é aplicado.</p>
+        <label htmlFor="character-level">Nível {ruleOptions ? '' : '(opcional)'}</label>
+        <input
+          id="character-level"
+          type="number"
+          step="1"
+          min={ruleOptions ? 1 : undefined}
+          max={ruleOptions ? 20 : undefined}
+          value={form.level}
+          onChange={(event) => setField('level', event.target.value)}
+          required={Boolean(ruleOptions)}
+        />
         <div className="form-columns">
           <div><label htmlFor="character-current-hp">Vida atual (opcional)</label><input id="character-current-hp" type="number" step="1" value={form.currentHp} onChange={(event) => setField('currentHp', event.target.value)} /></div>
           <div><label htmlFor="character-maximum-hp">Vida máxima (opcional)</label><input id="character-maximum-hp" type="number" step="1" value={form.maximumHp} onChange={(event) => setField('maximumHp', event.target.value)} /></div>
@@ -346,13 +637,17 @@ export function CharacterFormPage() {
             <option value="inactive">Inativo</option>
             <option value="retired">Afastado</option>
           </select>
-          <label htmlFor="character-notes">Observações da campanha</label>
+          <label htmlFor="character-notes">Descrição e observações da campanha</label>
           <textarea id="character-notes" value={form.notes} onChange={(event) => setField('notes', event.target.value)} maxLength={10000} rows={4} />
         </>}
         {error && <p className="form-error" role="alert">{error}</p>}
         <div className="form-actions">
           <Link className="button button-secondary" to={cancelPath}>Cancelar</Link>
-          <button className="button button-primary" type="submit" disabled={saving}>
+          <button
+            className="button button-primary"
+            type="submit"
+            disabled={saving || missingNewModelRules || unsupportedSelectedRules}
+          >
             {saving ? 'Salvando...' : editing ? 'Salvar alterações' : 'Criar personagem'}
           </button>
         </div>
@@ -425,7 +720,7 @@ export function CharacterDetailPage() {
       </div>
       {character.appearance && <article className="rpg-card lore-card"><h2>Aparência</h2><p>{character.appearance}</p></article>}
       {character.background && <article className="rpg-card lore-card"><h2>História e antecedentes</h2><p>{character.background}</p></article>}
-      <article className="rpg-card lore-card"><h2>Atributos registrados</h2><pre className="character-attributes">{JSON.stringify(character.attributes, null, 2)}</pre></article>
+      <article className="rpg-card lore-card"><h2>Ficha</h2><CharacterRuleSheet attributes={character.attributes} /></article>
       <div className="section-heading"><div><p className="eyebrow">FICHAS SEPARADAS DO MODELO</p><h2>Campanhas em uso</h2></div><span className="count-badge">{campaigns.length}</span></div>
       {campaigns.length === 0 ? <p className="form-hint">Este modelo ainda não foi usado em campanhas.</p> : (
         <div className="rpg-card-grid">
@@ -503,11 +798,12 @@ export function CampaignCharacterDetailPage() {
         <div><span>Defesa</span><strong>{character.defense ?? '—'}</strong></div>
         <div><span>Experiência</span><strong>{character.experience ?? '—'}</strong></div>
       </div>
-      {character.notes && <article className="rpg-card lore-card"><h2>Observações</h2><p>{character.notes}</p></article>}
-      <article className="rpg-card lore-card"><h2>Atributos registrados</h2><pre className="character-attributes">{JSON.stringify(character.attributes, null, 2)}</pre></article>
+      {character.notes && <article className="rpg-card lore-card"><h2>Descrição e observações</h2><p>{character.notes}</p></article>}
+      <article className="rpg-card lore-card"><h2>Ficha</h2><CharacterRuleSheet attributes={character.attributes} /></article>
       {error && <p className="form-error" role="alert">{error}</p>}
       <div className="campaign-actions">
         <Link className="button button-secondary" to={`/campanhas/${campaignId}/personagens/${character.id}/editar`}>Editar ficha</Link>
+        <Link className="button button-secondary" to={`/campanhas/${campaignId}#campaign-dice-heading`}>Ir para dados e testes</Link>
         {character.templateId && <Link className="button button-secondary" to={`/personagens/${character.templateId}`}>Ver modelo de origem</Link>}
         <button className="button button-danger" disabled={deleting} onClick={() => void deleteCharacter()}>{deleting ? 'Removendo...' : 'Remover da campanha'}</button>
       </div>
