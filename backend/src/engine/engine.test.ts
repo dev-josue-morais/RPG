@@ -1,11 +1,99 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { validateCharacterCreationChoices, validateCharacterCreationSchema } from './characters/creationSchema.js';
+import { readCharacterRuleSheet } from './characters/characterSheet.js';
 import { runCharacterCheck } from './checks/checkRunner.js';
 import { DiceExpressionError, parseDiceExpression, rollDice } from './dice/roller.js';
 import { ExperimentalDemoRulesAdapter } from './rules/experimentalDemoAdapter.js';
 import { Dnd5e2014Adapter } from './rules/dnd5e2014Adapter.js';
 import { resolveRulesAdapter } from './rules/adapterRegistry.js';
 import { Tormenta20Jda2022Adapter } from './rules/tormenta20Jda2022Adapter.js';
+
+describe('dynamic character creation schemas', () => {
+  const schema = {
+    rulesetVersionId: 'creation-ruleset',
+    schemaVersion: 1,
+    availability: { status: 'available' as const },
+    steps: [{
+      id: 'choices',
+      title: 'Choices',
+      fields: [
+        {
+          id: 'origin',
+          type: 'single-select' as const,
+          label: 'Origin',
+          required: true,
+          options: [{ id: 'city', label: 'City' }, { id: 'wild', label: 'Wilds' }]
+        },
+        {
+          id: 'path',
+          type: 'single-select' as const,
+          label: 'Path',
+          required: true,
+          dependsOn: [{ fieldId: 'origin', operator: 'is-set' as const, value: true }],
+          options: [
+            { id: 'scribe', label: 'Scribe', dependsOn: [{ fieldId: 'origin', operator: 'equals' as const, value: 'city' }] },
+            { id: 'tracker', label: 'Tracker', dependsOn: [{ fieldId: 'origin', operator: 'equals' as const, value: 'wild' }] }
+          ]
+        },
+        {
+          id: 'tags',
+          type: 'multi-select' as const,
+          label: 'Tags',
+          required: true,
+          minimumSelections: 1,
+          maximumSelections: 1,
+          options: [
+            { id: 'lore', label: 'Lore', dependsOn: [{ fieldId: 'origin', operator: 'equals' as const, value: 'city' }] },
+            { id: 'tracking', label: 'Tracking', dependsOn: [{ fieldId: 'origin', operator: 'equals' as const, value: 'wild' }] }
+          ]
+        }
+      ]
+    }]
+  };
+
+  it('validates option IDs, dependencies, limits, and ruleset identity', () => {
+    validateCharacterCreationSchema(schema, 'creation-ruleset');
+    validateCharacterCreationChoices(schema, { origin: 'city', path: 'scribe', tags: ['lore'] });
+    assert.throws(
+      () => validateCharacterCreationChoices(schema, { origin: 'city', path: 'tracker', tags: ['lore'] }),
+      /não é válida/
+    );
+    assert.throws(
+      () => validateCharacterCreationChoices(schema, { origin: 'city', path: 'scribe', tags: ['unknown'] }),
+      /não são válidas/
+    );
+    assert.throws(
+      () => validateCharacterCreationChoices(schema, { origin: 'city', path: 'scribe', tags: ['lore', 'unknown'] }),
+      /quantidade ou as opções/
+    );
+    assert.throws(() => validateCharacterCreationSchema(schema, 'other-ruleset'), /não corresponde/);
+
+    const forwardDependency = {
+      ...schema,
+      steps: [{
+        ...schema.steps[0],
+        fields: [schema.steps[0].fields[1], schema.steps[0].fields[0]]
+      }]
+    };
+    assert.throws(() => validateCharacterCreationSchema(forwardDependency, 'creation-ruleset'), /dependência declarada/);
+  });
+
+  it('blocks incomplete schemas and continues to read unversioned legacy sheets', () => {
+    const incomplete = {
+      rulesetVersionId: 'creation-ruleset',
+      schemaVersion: 1,
+      availability: { status: 'incomplete' as const, reason: 'Missing validated data.' },
+      steps: []
+    };
+    assert.throws(() => validateCharacterCreationChoices(incomplete, {}), /Missing validated data/);
+    assert.deepEqual(readCharacterRuleSheet({ strength: 12, modifier: 2 }), {
+      stats: { strength: 12 },
+      trainedSkills: [],
+      trainedResistances: []
+    });
+  });
+});
 
 describe('dice roller', () => {
   it('accepts supported dice and returns individual reproducible results', () => {
@@ -122,6 +210,25 @@ describe('D&D 5e 2014 / SRD 5.1 adapter', () => {
       trainedResistances: ['strength']
     }
   };
+
+  it('selects by the exact published version and marks creation incomplete', () => {
+    const selected = resolveRulesAdapter({
+      gameSystemId: 'dnd-id',
+      gameSystemSlug: 'dnd-5e',
+      rulesetVersionId: 'dnd-ruleset',
+      versionKey: '2014-srd-5.1',
+      systemData: {}
+    });
+    assert.equal(selected?.adapterId, adapter.adapterId);
+    assert.equal(adapter.getCharacterCreationSchema()?.availability.status, 'incomplete');
+    assert.equal(resolveRulesAdapter({
+      gameSystemId: 'dnd-id',
+      gameSystemSlug: 'dnd-5e',
+      rulesetVersionId: 'dnd-2024-ruleset',
+      versionKey: '2024-srd',
+      systemData: {}
+    }), null);
+  });
 
   it('calculates ability modifiers, skill proficiency, saving throw proficiency and margins', () => {
     const skill = runCharacterCheck(adapter, {

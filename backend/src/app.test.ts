@@ -4,14 +4,17 @@ import { beforeEach, describe, it } from 'node:test';
 import request from 'supertest';
 import { createApp } from './app.js';
 import { ApiError } from './errors/ApiError.js';
+import { validateCharacterCreationChoices } from './engine/characters/creationSchema.js';
 import { rollDice } from './engine/dice/roller.js';
 import type { RpgEngineService, RollPagination } from './engine/engineService.js';
-import type { CheckInput, GameRollRecord, RollInput } from './engine/types.js';
+import { RulesValidationError } from './engine/types.js';
+import type { CharacterCreationSchema, CheckInput, GameRollRecord, RollInput } from './engine/types.js';
 import type {
   CampaignCharacterCreateInput,
   CampaignCharacterInput,
   CampaignCharacterPatch,
   CampaignCharacterRecord,
+  CharacterCreationTemplateInput,
   CharacterService,
   CharacterTemplateDetails,
   CharacterTemplateInput,
@@ -39,6 +42,57 @@ const systemId = '10000000-0000-4000-8000-000000000001';
 const systemWithoutRulesetId = '10000000-0000-4000-8000-000000000002';
 const rulesetId = '20000000-0000-4000-8000-000000000001';
 const otherRulesetId = '20000000-0000-4000-8000-000000000002';
+const noAdapterRulesetId = '20000000-0000-4000-8000-000000000003';
+const testCharacterCreationSchema: CharacterCreationSchema = {
+  rulesetVersionId: rulesetId,
+  schemaVersion: 1,
+  availability: { status: 'available' },
+  steps: [{
+    id: 'choices',
+    title: 'Escolhas',
+    fields: [
+      {
+        id: 'origin',
+        type: 'single-select',
+        label: 'Origem',
+        required: true,
+        options: [
+          { id: 'city', label: 'Cidade' },
+          { id: 'forest', label: 'Floresta' }
+        ]
+      },
+      {
+        id: 'role',
+        type: 'single-select',
+        label: 'Papel',
+        required: true,
+        dependsOn: [{ fieldId: 'origin', operator: 'is-set', value: true }],
+        options: [
+          { id: 'archivist', label: 'Arquivista', dependsOn: [{ fieldId: 'origin', operator: 'equals', value: 'city' }] },
+          { id: 'scout', label: 'Batedor', dependsOn: [{ fieldId: 'origin', operator: 'equals', value: 'forest' }] }
+        ]
+      },
+      {
+        id: 'training',
+        type: 'multi-select',
+        label: 'Treinamento',
+        required: true,
+        minimumSelections: 1,
+        maximumSelections: 1,
+        options: [
+          { id: 'research', label: 'Pesquisa', dependsOn: [{ fieldId: 'origin', operator: 'equals', value: 'city' }] },
+          { id: 'tracking', label: 'Rastreamento', dependsOn: [{ fieldId: 'origin', operator: 'equals', value: 'forest' }] }
+        ]
+      }
+    ]
+  }]
+};
+const incompleteCharacterCreationSchema: CharacterCreationSchema = {
+  rulesetVersionId: otherRulesetId,
+  schemaVersion: 1,
+  availability: { status: 'incomplete', reason: 'Ainda faltam opções verificadas.' },
+  steps: []
+};
 const testSystems: GameSystemRecord[] = [
   { id: systemId, slug: 'test-system', name: 'Sistema de teste', description: null },
   { id: systemWithoutRulesetId, slug: 'system-without-ruleset', name: 'Sem versão jogável', description: null }
@@ -255,11 +309,62 @@ class FakeCharacterService implements CharacterService {
     };
   }
 
+  async getCharacterCreationSchema(rulesetVersionId: string): Promise<CharacterCreationSchema> {
+    if (rulesetVersionId === rulesetId) return testCharacterCreationSchema;
+    if (rulesetVersionId === otherRulesetId) return incompleteCharacterCreationSchema;
+    throw new ApiError(409, 'Esta versão não possui um adaptador de criação de personagens.');
+  }
+
   async createTemplate(ownerId: string, input: CharacterTemplateInput): Promise<CharacterTemplateRecord> {
+    if (input.rulesetVersionId || Object.hasOwn(input.attributes, 'engine')) {
+      throw new ApiError(422, 'Fichas vinculadas a um ruleset devem ser criadas pelo esquema validado dessa versão.');
+    }
     const now = new Date().toISOString();
     const record: CharacterTemplateRecord = {
       id: crypto.randomUUID(),
       ...input,
+      createdAt: now,
+      updatedAt: now,
+      campaignCount: 0
+    };
+    templates.set(record.id, { record, ownerId });
+    return { ...record };
+  }
+
+  async createTemplateFromRuleset(
+    ownerId: string,
+    input: CharacterCreationTemplateInput
+  ): Promise<CharacterTemplateRecord> {
+    const schema = await this.getCharacterCreationSchema(input.rulesetVersionId);
+    if (schema.availability.status !== 'available') {
+      throw new ApiError(422, schema.availability.reason ?? 'A criação não está disponível.');
+    }
+    try {
+      validateCharacterCreationChoices(schema, input.choices);
+    } catch (error) {
+      if (error instanceof RulesValidationError) throw new ApiError(422, error.message);
+      throw error;
+    }
+    const now = new Date().toISOString();
+    const record: CharacterTemplateRecord = {
+      id: crypto.randomUUID(),
+      name: input.name,
+      description: input.description,
+      appearance: input.appearance,
+      background: input.background,
+      race: null,
+      characterClass: null,
+      level: null,
+      attributes: {
+        engine: {
+          rulesetVersionId: input.rulesetVersionId,
+          choices: input.choices
+        }
+      },
+      currentHp: null,
+      maximumHp: null,
+      defense: null,
+      experience: null,
       createdAt: now,
       updatedAt: now,
       campaignCount: 0
@@ -747,6 +852,77 @@ describe('API v1', () => {
       .delete(`/api/v1/characters/${characterId}`)
       .set('Authorization', 'Bearer valid-test-token');
     assert.equal(deleted.status, 204);
+  });
+
+  it('serve esquema autenticado e valida escolhas contra versão e dependências', async () => {
+    const headers = { Authorization: 'Bearer valid-test-token' };
+    const unauthenticated = await request(app)
+      .get(`/api/v1/rulesets/${rulesetId}/character-creation-schema`);
+    assert.equal(unauthenticated.status, 401);
+
+    const schemaResponse = await request(app)
+      .get(`/api/v1/rulesets/${rulesetId}/character-creation-schema`)
+      .set(headers);
+    assert.equal(schemaResponse.status, 200);
+    assert.equal(schemaResponse.body.schema.rulesetVersionId, rulesetId);
+    assert.equal(schemaResponse.body.schema.steps[0].fields[1].dependsOn[0].fieldId, 'origin');
+
+    const noAdapter = await request(app)
+      .get(`/api/v1/rulesets/${noAdapterRulesetId}/character-creation-schema`)
+      .set(headers);
+    assert.equal(noAdapter.status, 409);
+
+    const choices = {
+      origin: 'city',
+      role: 'scout',
+      training: ['research']
+    };
+    const invalidDependency = await request(app)
+      .post('/api/v1/characters/from-ruleset')
+      .set(headers)
+      .send({
+        name: 'Teste',
+        rulesetVersionId: rulesetId,
+        choices
+      });
+    assert.equal(invalidDependency.status, 422);
+
+    const valid = await request(app)
+      .post('/api/v1/characters/from-ruleset')
+      .set(headers)
+      .send({
+        name: 'Teste válido',
+        rulesetVersionId: rulesetId,
+        choices: { origin: 'city', role: 'archivist', training: ['research'] }
+      });
+    assert.equal(valid.status, 201);
+    assert.equal(valid.body.character.attributes.engine.rulesetVersionId, rulesetId);
+
+    const incompleteSchema = await request(app)
+      .get(`/api/v1/rulesets/${otherRulesetId}/character-creation-schema`)
+      .set(headers);
+    assert.equal(incompleteSchema.status, 200);
+    assert.equal(incompleteSchema.body.schema.availability.status, 'incomplete');
+
+    const incompleteCreation = await request(app)
+      .post('/api/v1/characters/from-ruleset')
+      .set(headers)
+      .send({
+        name: 'Não deve criar',
+        rulesetVersionId: otherRulesetId,
+        choices: {}
+      });
+    assert.equal(incompleteCreation.status, 422);
+
+    const bypass = await request(app)
+      .post('/api/v1/characters')
+      .set(headers)
+      .send({
+        name: 'Bypass',
+        rulesetVersionId: rulesetId,
+        attributes: { engine: { stats: {} } }
+      });
+    assert.equal(bypass.status, 422);
   });
 
   it('vincula modelo como instância independente e bloqueia acesso fora da campanha', async () => {

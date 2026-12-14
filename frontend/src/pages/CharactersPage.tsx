@@ -6,6 +6,10 @@ import {
   rpgApi,
   type CampaignCharacter,
   type CampaignCharacterStatus,
+  type CharacterCreationDependency,
+  type CharacterCreationField,
+  type CharacterCreationOption,
+  type CharacterCreationSchema,
   type CharacterFields,
   type CharacterTemplate,
   type GameSystem,
@@ -78,6 +82,107 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function dependencyMatches(dependency: CharacterCreationDependency, values: Record<string, unknown>) {
+  const actual = values[dependency.fieldId];
+  switch (dependency.operator) {
+    case 'equals':
+      return actual === dependency.value;
+    case 'not-equals':
+      return actual !== dependency.value;
+    case 'includes':
+      return Array.isArray(actual) && actual.includes(dependency.value);
+    case 'is-set':
+      return (actual !== undefined && actual !== null && actual !== '') === dependency.value;
+  }
+}
+
+function isCreationItemVisible(
+  dependencies: CharacterCreationDependency[] | undefined,
+  values: Record<string, unknown>
+) {
+  return !dependencies || dependencies.every((dependency) => dependencyMatches(dependency, values));
+}
+
+function availableCreationOptions(
+  field: Extract<CharacterCreationField, { type: 'single-select' | 'multi-select' }>,
+  values: Record<string, unknown>
+): CharacterCreationOption[] {
+  return field.options.filter((option) => isCreationItemVisible(option.dependsOn, values));
+}
+
+function creationChoicesForSubmit(schema: CharacterCreationSchema, values: Record<string, unknown>) {
+  const choices: Record<string, unknown> = {};
+  for (const step of schema.steps) {
+    for (const field of step.fields) {
+      const value = values[field.id];
+      if (!isCreationItemVisible(field.dependsOn, values) || value === undefined || value === '') continue;
+      if (field.type === 'single-select' || field.type === 'multi-select') {
+        const options = availableCreationOptions(field, values);
+        if (field.type === 'single-select') {
+          if (typeof value === 'string' && options.some((option) => option.id === value)) choices[field.id] = value;
+        } else if (Array.isArray(value)) {
+          choices[field.id] = value.filter((optionId) =>
+            typeof optionId === 'string' && options.some((option) => option.id === optionId)
+          );
+        }
+      } else if (field.type === 'number' && typeof value === 'string') {
+        choices[field.id] = Number(value);
+      } else {
+        choices[field.id] = value;
+      }
+    }
+  }
+  return choices;
+}
+
+function validateCreationStep(
+  fields: CharacterCreationField[],
+  values: Record<string, unknown>
+): string | null {
+  for (const field of fields) {
+    if (!isCreationItemVisible(field.dependsOn, values)) continue;
+    const value = values[field.id];
+    const missing = value === undefined || value === null || value === '';
+    if (missing && field.required) return `Preencha o campo obrigatório "${field.label}".`;
+    if (missing) continue;
+
+    if (field.type === 'text') {
+      if (typeof value !== 'string'
+        || (field.required && !value.trim())
+        || (field.minLength !== undefined && value.length < field.minLength)
+        || (field.maxLength !== undefined && value.length > field.maxLength)) {
+        return `O valor de "${field.label}" não é válido.`;
+      }
+    } else if (field.type === 'number') {
+      const number = typeof value === 'string' ? Number(value) : value;
+      if (typeof number !== 'number' || !Number.isFinite(number)
+        || (field.integer && !Number.isSafeInteger(number))
+        || (field.minimum !== undefined && number < field.minimum)
+        || (field.maximum !== undefined && number > field.maximum)) {
+        return `O valor de "${field.label}" não é válido.`;
+      }
+    } else if (field.type === 'boolean') {
+      if (typeof value !== 'boolean') return `O valor de "${field.label}" não é válido.`;
+    } else if (field.type === 'single-select') {
+      if (typeof value !== 'string'
+        || !availableCreationOptions(field, values).some((option) => option.id === value)) {
+        return `Selecione uma opção válida em "${field.label}".`;
+      }
+    } else if (field.type === 'multi-select') {
+      const options = availableCreationOptions(field, values);
+      const selected = Array.isArray(value) ? value : [];
+      const minimum = field.minimumSelections ?? (field.required ? 1 : 0);
+      if (selected.some((optionId) => typeof optionId !== 'string'
+          || !options.some((option) => option.id === optionId))
+        || selected.length < minimum
+        || (field.maximumSelections !== undefined && selected.length > field.maximumSelections)) {
+        return `Revise as opções selecionadas em "${field.label}".`;
+      }
+    }
+  }
+  return null;
+}
+
 function ruleSheetDraft(attributes: Record<string, unknown>) {
   const engine = isRecord(attributes.engine) ? attributes.engine : {};
   const stats = isRecord(engine.stats) ? engine.stats : attributes;
@@ -122,6 +227,106 @@ function CharacterRuleSheet({ attributes }: { attributes: Record<string, unknown
       {draft.trainedSkills.length > 0 && <p><strong>Perícias treinadas:</strong> {draft.trainedSkills.join(', ')}</p>}
       {draft.trainedResistances.length > 0 && <p><strong>Resistências treinadas:</strong> {draft.trainedResistances.join(', ')}</p>}
       {Object.keys(details).length > 0 && <pre className="character-attributes">{JSON.stringify(details, null, 2)}</pre>}
+    </>
+  );
+}
+
+function CharacterCreationStepFields({
+  fields,
+  values,
+  onChange
+}: {
+  fields: CharacterCreationField[];
+  values: Record<string, unknown>;
+  onChange: (fieldId: string, value: unknown) => void;
+}) {
+  return (
+    <>
+      {fields.filter((field) => isCreationItemVisible(field.dependsOn, values)).map((field) => {
+        const id = `creation-field-${field.id}`;
+        const value = values[field.id];
+        const options = field.type === 'single-select' || field.type === 'multi-select'
+          ? availableCreationOptions(field, values)
+          : [];
+        return (
+          <div className="creation-field" key={field.id}>
+            <label htmlFor={id}>{field.label}{field.required ? ' *' : ''}</label>
+            {field.description && <p className="form-hint">{field.description}</p>}
+            {field.guidance && <p className="form-hint">{field.guidance}</p>}
+            {field.type === 'text' && (
+              <input
+                id={id}
+                type="text"
+                value={typeof value === 'string' ? value : ''}
+                minLength={field.minLength}
+                maxLength={field.maxLength}
+                required={field.required}
+                onChange={(event) => onChange(field.id, event.target.value)}
+              />
+            )}
+            {field.type === 'number' && (
+              <input
+                id={id}
+                type="number"
+                value={typeof value === 'string' || typeof value === 'number' ? value : ''}
+                min={field.minimum}
+                max={field.maximum}
+                step={field.integer ? 1 : 'any'}
+                required={field.required}
+                onChange={(event) => onChange(field.id, event.target.value)}
+              />
+            )}
+            {field.type === 'boolean' && (
+              <input
+                id={id}
+                type="checkbox"
+                checked={typeof value === 'boolean' ? value : false}
+                onChange={(event) => onChange(field.id, event.target.checked)}
+              />
+            )}
+            {field.type === 'single-select' && (
+              <select
+                id={id}
+                value={typeof value === 'string' ? value : ''}
+                required={field.required}
+                onChange={(event) => onChange(field.id, event.target.value || undefined)}
+              >
+                <option value="">Selecione</option>
+                {options.map((option) => (
+                  <option key={option.id} value={option.id} title={option.description}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            )}
+            {field.type === 'multi-select' && (
+              <div className="character-training-list">
+                {options.map((option) => {
+                  const selected = Array.isArray(value) && value.includes(option.id);
+                  const reachedLimit = field.maximumSelections !== undefined
+                    && Array.isArray(value) && value.length >= field.maximumSelections && !selected;
+                  return (
+                    <label key={option.id} title={option.description}>
+                      <input
+                        type="checkbox"
+                        checked={selected}
+                        disabled={reachedLimit}
+                        onChange={(event) => {
+                          const current = Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') : [];
+                          onChange(field.id, event.target.checked
+                            ? [...current, option.id]
+                            : current.filter((entry) => entry !== option.id));
+                        }}
+                      />
+                      {option.label}
+                    </label>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      })}
     </>
   );
 }
@@ -275,6 +480,11 @@ export function CharacterFormPage() {
   const [rulesets, setRulesets] = useState<RulesetVersion[]>([]);
   const [gameSystemId, setGameSystemId] = useState('');
   const [rulesetVersionId, setRulesetVersionId] = useState('');
+  const [creationSchema, setCreationSchema] = useState<CharacterCreationSchema | null>(null);
+  const [creationSchemaError, setCreationSchemaError] = useState('');
+  const [creationSchemaLoading, setCreationSchemaLoading] = useState(false);
+  const [creationChoices, setCreationChoices] = useState<Record<string, unknown>>({});
+  const [creationStepIndex, setCreationStepIndex] = useState(0);
   const [stats, setStats] = useState<Record<string, string>>({});
   const [trainedSkills, setTrainedSkills] = useState<string[]>([]);
   const [trainedResistances, setTrainedResistances] = useState<string[]>([]);
@@ -331,8 +541,6 @@ export function CharacterFormPage() {
         if (campaignResult) {
           setGameSystemId(campaignResult.campaign.gameSystemId);
           setRulesetVersionId(campaignResult.campaign.rulesetVersionId);
-        } else if (!editing) {
-          setGameSystemId((current) => current || systemsResult.items[0]?.id || '');
         }
       })
       .catch((reason: unknown) => {
@@ -363,6 +571,31 @@ export function CharacterFormPage() {
     return () => { active = false; };
   }, [session, gameSystemId]);
 
+  useEffect(() => {
+    let active = true;
+    if (!session || isCampaignCharacter || editing || !rulesetVersionId) {
+      setCreationSchema(null);
+      setCreationSchemaError('');
+      setCreationSchemaLoading(false);
+      return () => { active = false; };
+    }
+
+    setCreationSchema(null);
+    setCreationSchemaError('');
+    setCreationSchemaLoading(true);
+    void rpgApi.getCharacterCreationSchema(session.access_token, rulesetVersionId)
+      .then(({ schema }) => {
+        if (active) setCreationSchema(schema);
+      })
+      .catch((reason: unknown) => {
+        if (active) setCreationSchemaError(messageFrom(reason));
+      })
+      .finally(() => {
+        if (active) setCreationSchemaLoading(false);
+      });
+    return () => { active = false; };
+  }, [session, isCampaignCharacter, editing, rulesetVersionId]);
+
   function setField(field: keyof CharacterFormValues, value: string) {
     setForm((current) => ({ ...current, [field]: value }));
   }
@@ -370,6 +603,10 @@ export function CharacterFormPage() {
   function changeRulesetSystem(id: string) {
     setGameSystemId(id);
     setRulesetVersionId('');
+    setCreationSchema(null);
+    setCreationSchemaError('');
+    setCreationChoices({});
+    setCreationStepIndex(0);
     setStats({});
     setTrainedSkills([]);
     setTrainedResistances([]);
@@ -378,6 +615,10 @@ export function CharacterFormPage() {
 
   function changeRulesetVersion(id: string) {
     setRulesetVersionId(id);
+    setCreationSchema(null);
+    setCreationSchemaError('');
+    setCreationChoices({});
+    setCreationStepIndex(0);
     setStats({});
     setTrainedSkills([]);
     setTrainedResistances([]);
@@ -388,12 +629,50 @@ export function CharacterFormPage() {
     return checked ? [...new Set([...current, key])] : current.filter((entry) => entry !== key);
   }
 
+  function advanceCreationStep() {
+    if (!creationSchema) return;
+    const step = creationSchema.steps[creationStepIndex];
+    if (!step) return;
+    const choices = creationChoicesForSubmit(creationSchema, creationChoices);
+    const validationError = validateCreationStep(step.fields, choices);
+    if (validationError) {
+      setError(validationError);
+      return;
+    }
+    setError('');
+    setCreationStepIndex((current) => Math.min(current + 1, creationSchema.steps.length - 1));
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!session) return;
     setSaving(true);
     setError('');
     try {
+      if (!isCampaignCharacter && !editing) {
+        if (!creationSchema || creationSchema.availability.status !== 'available' || !rulesetVersionId) {
+          throw new Error(creationSchema?.availability.reason
+            ?? creationSchemaError
+            ?? 'A criação ainda não está disponível para esta versão.');
+        }
+        const choices = creationChoicesForSubmit(creationSchema, creationChoices);
+        for (const [stepIndex, step] of creationSchema.steps.entries()) {
+          const validationError = validateCreationStep(step.fields, choices);
+          if (validationError) setCreationStepIndex(stepIndex);
+          if (validationError) throw new Error(validationError);
+        }
+        const { character } = await rpgApi.createCharacterFromRuleset(session.access_token, {
+          name: form.name.trim(),
+          description: form.description.trim() || null,
+          appearance: form.appearance.trim() || null,
+          background: form.background.trim() || null,
+          rulesetVersionId,
+          choices
+        });
+        navigate(`/personagens/${character.id}`, { replace: true });
+        return;
+      }
+
       const common = {
         name: form.name.trim(),
         race: form.race.trim() || null,
@@ -477,8 +756,10 @@ export function CharacterFormPage() {
   const selectedSystem = gameSystems.find((system) => system.id === gameSystemId);
   const selectedRuleset = rulesets.find((ruleset) => ruleset.id === rulesetVersionId);
   const ruleOptions = selectedRuleset?.options ?? null;
-  const missingNewModelRules = !isCampaignCharacter && !editing && (!rulesetVersionId || !ruleOptions);
-  const unsupportedSelectedRules = !isCampaignCharacter && Boolean(rulesetVersionId) && !ruleOptions;
+  const creationAvailable = creationSchema?.availability.status === 'available';
+  const activeCreationStep = creationSchema?.steps[creationStepIndex];
+  const missingNewModelRules = !isCampaignCharacter && !editing
+    && (!rulesetVersionId || creationSchemaLoading || !creationAvailable);
 
   return (
     <section className="rpg-page">
@@ -528,13 +809,45 @@ export function CharacterFormPage() {
               </select>
             </>
           )}
-          {rulesLoading && <p className="form-hint" role="status">Carregando campos do ruleset...</p>}
-          {rulesetVersionId && !ruleOptions && (
-            <p className="form-hint" role="status">
-              Esta versão não oferece um adaptador validado para montar a ficha. Não serão presumidos atributos ou perícias.
-            </p>
-          )}
-          {ruleOptions ? (
+          {rulesLoading && <p className="form-hint" role="status">Carregando versões do ruleset...</p>}
+          {!isCampaignCharacter && !editing ? (
+            <>
+              {creationSchemaLoading && <p className="form-hint" role="status">Carregando esquema de criação...</p>}
+              {creationSchema?.availability.status === 'incomplete' && (
+                <p className="notice" role="status">{creationSchema.availability.reason}</p>
+              )}
+              {creationSchemaError && <p className="notice" role="status">{creationSchemaError}</p>}
+              {creationSchema?.availability.status === 'available' && activeCreationStep && (
+                <section className="character-creation-step" aria-live="polite">
+                  <p className="card-meta">Etapa {creationStepIndex + 1} de {creationSchema.steps.length}</p>
+                  <h2>{activeCreationStep.title}</h2>
+                  {activeCreationStep.description && <p>{activeCreationStep.description}</p>}
+                  {activeCreationStep.guidance && <p className="form-hint">{activeCreationStep.guidance}</p>}
+                  <CharacterCreationStepFields
+                    fields={activeCreationStep.fields}
+                    values={creationChoices}
+                    onChange={(fieldId, value) => setCreationChoices((current) => ({ ...current, [fieldId]: value }))}
+                  />
+                  <div className="form-actions">
+                    <button
+                      className="button button-secondary"
+                      type="button"
+                      disabled={creationStepIndex === 0}
+                      onClick={() => setCreationStepIndex((current) => Math.max(0, current - 1))}
+                    >Voltar etapa</button>
+                    {creationStepIndex < creationSchema.steps.length - 1 && (
+                      <button className="button button-secondary" type="button" onClick={advanceCreationStep}>
+                        Próxima etapa
+                      </button>
+                    )}
+                  </div>
+                </section>
+              )}
+              {rulesetVersionId && !creationSchemaLoading && !creationSchema && !creationSchemaError && (
+                <p className="notice" role="status">O esquema de criação não está disponível para esta versão.</p>
+              )}
+            </>
+          ) : ruleOptions ? (
             <>
               <h2>Atributos</h2>
               <div className="world-facts">
@@ -550,8 +863,6 @@ export function CharacterFormPage() {
                       id={`sheet-stat-${option.key}`}
                       type="number"
                       step="1"
-                      min={selectedSystem?.slug === 'dnd-5e' ? 1 : undefined}
-                      max={selectedSystem?.slug === 'dnd-5e' ? 30 : undefined}
                       value={stats[option.key] ?? ''}
                       onChange={(event) => setStats((current) => ({ ...current, [option.key]: event.target.value }))}
                       required
@@ -585,7 +896,7 @@ export function CharacterFormPage() {
                   </label>
                 ))}
               </div>
-              <label htmlFor="character-system-details">Informações adicionais do sistema (JSON)</label>
+              <label htmlFor="character-system-details">Informações adicionais da ficha (JSON)</label>
               <textarea
                 id="character-system-details"
                 value={details}
@@ -596,12 +907,13 @@ export function CharacterFormPage() {
             </>
           ) : (
             <>
-              <label htmlFor="character-attributes">Dados legados da ficha (JSON)</label>
+              <p className="form-hint">Dados da ficha legada. O conteúdo existente será preservado.</p>
+              <label htmlFor="character-attributes">Dados da ficha (JSON)</label>
               <textarea id="character-attributes" value={form.attributes} onChange={(event) => setField('attributes', event.target.value)} rows={6} spellCheck={false} />
             </>
           )}
         </fieldset>
-        <div className="form-columns">
+        {(isCampaignCharacter || editing) && <div className="form-columns">
           <div>
             <label htmlFor="character-race">Raça / origem</label>
             <input id="character-race" value={form.race} onChange={(event) => setField('race', event.target.value)} maxLength={100} />
@@ -610,9 +922,10 @@ export function CharacterFormPage() {
             <label htmlFor="character-class">Classe / ocupação</label>
             <input id="character-class" value={form.characterClass} onChange={(event) => setField('characterClass', event.target.value)} maxLength={100} />
           </div>
-        </div>
-        <label htmlFor="character-level">Nível {ruleOptions ? '' : '(opcional)'}</label>
-        <input
+        </div>}
+        {(isCampaignCharacter || editing) && <>
+          <label htmlFor="character-level">Nível {ruleOptions ? '' : '(opcional)'}</label>
+          <input
           id="character-level"
           type="number"
           step="1"
@@ -621,7 +934,7 @@ export function CharacterFormPage() {
           value={form.level}
           onChange={(event) => setField('level', event.target.value)}
           required={Boolean(ruleOptions)}
-        />
+          />
         <div className="form-columns">
           <div><label htmlFor="character-current-hp">Vida atual (opcional)</label><input id="character-current-hp" type="number" step="1" value={form.currentHp} onChange={(event) => setField('currentHp', event.target.value)} /></div>
           <div><label htmlFor="character-maximum-hp">Vida máxima (opcional)</label><input id="character-maximum-hp" type="number" step="1" value={form.maximumHp} onChange={(event) => setField('maximumHp', event.target.value)} /></div>
@@ -630,6 +943,7 @@ export function CharacterFormPage() {
           <div><label htmlFor="character-defense">Defesa (opcional)</label><input id="character-defense" type="number" step="1" value={form.defense} onChange={(event) => setField('defense', event.target.value)} /></div>
           <div><label htmlFor="character-experience">Experiência (opcional)</label><input id="character-experience" type="number" step="1" value={form.experience} onChange={(event) => setField('experience', event.target.value)} /></div>
         </div>
+        </>}
         {isCampaignCharacter && <>
           <label htmlFor="character-status">Status</label>
           <select id="character-status" value={form.status} onChange={(event) => setField('status', event.target.value)}>
@@ -646,7 +960,7 @@ export function CharacterFormPage() {
           <button
             className="button button-primary"
             type="submit"
-            disabled={saving || missingNewModelRules || unsupportedSelectedRules}
+            disabled={saving || missingNewModelRules}
           >
             {saving ? 'Salvando...' : editing ? 'Salvar alterações' : 'Criar personagem'}
           </button>

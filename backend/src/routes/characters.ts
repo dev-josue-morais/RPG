@@ -66,6 +66,20 @@ const characterPatchSchema = z.object({
   message: 'Informe ao menos um campo para atualizar.'
 });
 
+const characterCreationSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  description: optionalText(2000),
+  appearance: optionalText(5000),
+  background: optionalText(10000),
+  rulesetVersionId: uuidSchema,
+  choices: z.record(z.string(), z.unknown())
+}).strict().transform((input) => ({
+  ...input,
+  description: input.description ?? null,
+  appearance: input.appearance ?? null,
+  background: input.background ?? null
+}));
+
 const campaignCharacterFieldsSchema = z.object({
   name: z.string().trim().min(1).max(120),
   race: optionalText(100),
@@ -133,6 +147,18 @@ export function createCharacterRouter(
 ) {
   const router = Router();
   const requireAuth = authenticate(verifyAccessToken);
+
+  router.get('/rulesets/:rulesetVersionId/character-creation-schema', requireAuth, asyncRoute(async (request, response) => {
+    const rulesetVersionId = uuidSchema.parse(request.params.rulesetVersionId);
+    const schema = await getService(request, serviceFactory).getCharacterCreationSchema(rulesetVersionId);
+    response.json({ schema });
+  }));
+
+  router.post('/characters/from-ruleset', requireAuth, asyncRoute(async (request, response) => {
+    const input = characterCreationSchema.parse(request.body);
+    const character = await getService(request, serviceFactory).createTemplateFromRuleset(getUserId(request), input);
+    response.status(201).json({ character });
+  }));
 
   router.get('/characters', requireAuth, asyncRoute(async (request, response) => {
     const pagination = pageSchema.parse(request.query);

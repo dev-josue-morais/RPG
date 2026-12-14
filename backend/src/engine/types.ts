@@ -46,11 +46,28 @@ export interface RulesAdapter {
   validateCharacterSheet(attributes: Readonly<Record<string, unknown>>, level: number | null): void;
   validateAction(action: { kind: CheckKind; attribute: string; difficulty: number; diceExpression?: string }): void;
   getCheckOptions(): RuleCheckOptions;
+  getCharacterCreationSchema?(): CharacterCreationSchema;
+  validateCharacterCreationChoices?(choices: CharacterCreationChoices): void;
+  calculateDerivedCharacterValues?(choices: CharacterCreationChoices): Record<string, unknown>;
+  prepareCharacterSheet?(
+    choices: CharacterCreationChoices,
+    derivedValues: Readonly<Record<string, unknown>>
+  ): PreparedCharacterSheet;
   executeCheck(
     request: CheckRequest,
     roll: (expression: string) => DiceResult
   ): CheckResult;
   interpretResult(result: CheckResult): { success: boolean; margin: number; outcome: 'success' | 'failure' };
+}
+
+export interface CharacterCreationAdapter extends RulesAdapter {
+  getCharacterCreationSchema(): CharacterCreationSchema;
+  validateCharacterCreationChoices(choices: CharacterCreationChoices): void;
+  calculateDerivedCharacterValues(choices: CharacterCreationChoices): Record<string, unknown>;
+  prepareCharacterSheet(
+    choices: CharacterCreationChoices,
+    derivedValues: Readonly<Record<string, unknown>>
+  ): PreparedCharacterSheet;
 }
 
 export interface RuleCheckOption {
@@ -63,6 +80,87 @@ export interface RuleCheckOptions {
   attributes: RuleCheckOption[];
   skills: RuleCheckOption[];
   resistances: RuleCheckOption[];
+}
+
+export type CharacterCreationScalar = string | number | boolean;
+
+export interface CharacterCreationDependency {
+  fieldId: string;
+  operator: 'equals' | 'not-equals' | 'includes' | 'is-set';
+  value?: CharacterCreationScalar;
+}
+
+export interface CharacterCreationOption {
+  id: string;
+  label: string;
+  description?: string;
+  dependsOn?: CharacterCreationDependency[];
+}
+
+interface CharacterCreationFieldBase {
+  id: string;
+  label: string;
+  description?: string;
+  guidance?: string;
+  required: boolean;
+  dependsOn?: CharacterCreationDependency[];
+}
+
+export type CharacterCreationField =
+  | (CharacterCreationFieldBase & {
+      type: 'text';
+      minLength?: number;
+      maxLength?: number;
+    })
+  | (CharacterCreationFieldBase & {
+      type: 'number';
+      minimum?: number;
+      maximum?: number;
+      integer?: boolean;
+    })
+  | (CharacterCreationFieldBase & {
+      type: 'boolean';
+    })
+  | (CharacterCreationFieldBase & {
+      type: 'single-select';
+      options: CharacterCreationOption[];
+    })
+  | (CharacterCreationFieldBase & {
+      type: 'multi-select';
+      options: CharacterCreationOption[];
+      minimumSelections?: number;
+      maximumSelections?: number;
+    });
+
+export interface CharacterCreationStep {
+  id: string;
+  title: string;
+  description?: string;
+  guidance?: string;
+  fields: CharacterCreationField[];
+}
+
+export interface CharacterCreationSchema {
+  rulesetVersionId: string;
+  schemaVersion: number;
+  availability: {
+    status: 'available' | 'incomplete';
+    reason?: string;
+  };
+  steps: CharacterCreationStep[];
+}
+
+export type CharacterCreationChoices = Record<string, unknown>;
+
+export interface PreparedCharacterSheet {
+  attributes: Record<string, unknown>;
+  level?: number | null;
+  race?: string | null;
+  characterClass?: string | null;
+  currentHp?: number | null;
+  maximumHp?: number | null;
+  defense?: number | null;
+  experience?: number | null;
 }
 
 export interface GameRollRecord {

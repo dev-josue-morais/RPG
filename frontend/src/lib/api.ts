@@ -103,6 +103,60 @@ export interface CharacterFields {
   experience: number | null;
 }
 
+export type CharacterCreationScalar = string | number | boolean;
+
+export interface CharacterCreationDependency {
+  fieldId: string;
+  operator: 'equals' | 'not-equals' | 'includes' | 'is-set';
+  value?: CharacterCreationScalar;
+}
+
+export interface CharacterCreationOption {
+  id: string;
+  label: string;
+  description?: string;
+  dependsOn?: CharacterCreationDependency[];
+}
+
+interface CharacterCreationFieldBase {
+  id: string;
+  label: string;
+  description?: string;
+  guidance?: string;
+  required: boolean;
+  dependsOn?: CharacterCreationDependency[];
+}
+
+export type CharacterCreationField =
+  | (CharacterCreationFieldBase & { type: 'text'; minLength?: number; maxLength?: number })
+  | (CharacterCreationFieldBase & { type: 'number'; minimum?: number; maximum?: number; integer?: boolean })
+  | (CharacterCreationFieldBase & { type: 'boolean' })
+  | (CharacterCreationFieldBase & { type: 'single-select'; options: CharacterCreationOption[] })
+  | (CharacterCreationFieldBase & {
+      type: 'multi-select';
+      options: CharacterCreationOption[];
+      minimumSelections?: number;
+      maximumSelections?: number;
+    });
+
+export interface CharacterCreationStep {
+  id: string;
+  title: string;
+  description?: string;
+  guidance?: string;
+  fields: CharacterCreationField[];
+}
+
+export interface CharacterCreationSchema {
+  rulesetVersionId: string;
+  schemaVersion: number;
+  availability: {
+    status: 'available' | 'incomplete';
+    reason?: string;
+  };
+  steps: CharacterCreationStep[];
+}
+
 export interface CharacterTemplate extends CharacterFields {
   id: string;
   createdAt: string;
@@ -294,6 +348,28 @@ export const rpgApi = {
   },
   getCharacter(accessToken: string, id: string) {
     return request<CharacterTemplateDetails>(`/characters/${encodeURIComponent(id)}`, accessToken);
+  },
+  getCharacterCreationSchema(accessToken: string, rulesetVersionId: string) {
+    return request<{ schema: CharacterCreationSchema }>(
+      `/rulesets/${encodeURIComponent(rulesetVersionId)}/character-creation-schema`,
+      accessToken
+    );
+  },
+  createCharacterFromRuleset(
+    accessToken: string,
+    input: {
+      name: string;
+      description: string | null;
+      appearance: string | null;
+      background: string | null;
+      rulesetVersionId: string;
+      choices: Record<string, unknown>;
+    }
+  ) {
+    return request<{ character: CharacterTemplate }>('/characters/from-ruleset', accessToken, {
+      method: 'POST',
+      body: input
+    });
   },
   createCharacter(accessToken: string, input: CharacterFields & { rulesetVersionId?: string | null }) {
     return request<{ character: CharacterTemplate }>('/characters', accessToken, { method: 'POST', body: input });

@@ -1,7 +1,15 @@
 import { readCharacterRuleSheet, validateCharacterRulesetMetadata } from '../characters/characterSheet.js';
 import { buildCheckResult } from '../checks/resultBuilder.js';
 import { isValidDiceExpression } from '../dice/roller.js';
-import { RulesValidationError, type CheckRequest, type CheckResult, type DiceResult, type RuleCheckOptions, type RulesAdapter } from '../types.js';
+import {
+  RulesValidationError,
+  type CharacterCreationSchema,
+  type CheckRequest,
+  type CheckResult,
+  type DiceResult,
+  type RuleCheckOptions,
+  type RulesAdapter
+} from '../types.js';
 
 export const dnd5e2014VersionKey = '2014-srd-5.1';
 
@@ -111,6 +119,18 @@ export class Dnd5e2014Adapter implements RulesAdapter {
 
   getCheckOptions() {
     return optionList;
+  }
+
+  getCharacterCreationSchema(): CharacterCreationSchema {
+    return {
+      rulesetVersionId: this.rulesetVersionId,
+      schemaVersion: 1,
+      availability: {
+        status: 'incomplete',
+        reason: 'Este adaptador possui opções para testes, mas ainda não possui um esquema validado de criação de ficha completo.'
+      },
+      steps: []
+    };
   }
 
   executeCheck(request: CheckRequest, roll: (expression: string) => DiceResult): CheckResult {

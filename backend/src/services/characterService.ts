@@ -1,7 +1,14 @@
 import type { PostgrestError, SupabaseClient } from '@supabase/supabase-js';
 import { ApiError } from '../errors/ApiError.js';
+import { validateCharacterCreationChoices, validateCharacterCreationSchema } from '../engine/characters/creationSchema.js';
 import { resolveRulesAdapter } from '../engine/rules/adapterRegistry.js';
-import { RulesValidationError, type RulesAdapter } from '../engine/types.js';
+import {
+  RulesValidationError,
+  type CharacterCreationChoices,
+  type CharacterCreationAdapter,
+  type CharacterCreationSchema,
+  type RulesAdapter
+} from '../engine/types.js';
 import type { Page, Pagination } from './rpgService.js';
 
 export interface CharacterFields {
@@ -21,6 +28,15 @@ export interface CharacterFields {
 
 export type CharacterTemplateInput = CharacterFields & { rulesetVersionId?: string | null };
 export type CharacterTemplatePatch = Partial<CharacterFields> & { rulesetVersionId?: string | null };
+
+export interface CharacterCreationTemplateInput {
+  name: string;
+  description: string | null;
+  appearance: string | null;
+  background: string | null;
+  rulesetVersionId: string;
+  choices: CharacterCreationChoices;
+}
 
 export interface CharacterTemplateRecord extends CharacterFields {
   id: string;
@@ -68,7 +84,9 @@ export type CampaignCharacterPatch = Partial<CampaignCharacterInput>;
 export interface CharacterService {
   listTemplates(pagination: Pagination): Promise<Page<CharacterTemplateRecord>>;
   getTemplate(id: string): Promise<CharacterTemplateDetails | null>;
+  getCharacterCreationSchema(rulesetVersionId: string): Promise<CharacterCreationSchema>;
   createTemplate(ownerId: string, input: CharacterTemplateInput): Promise<CharacterTemplateRecord>;
+  createTemplateFromRuleset(ownerId: string, input: CharacterCreationTemplateInput): Promise<CharacterTemplateRecord>;
   updateTemplate(id: string, input: CharacterTemplatePatch): Promise<CharacterTemplateRecord | null>;
   deleteTemplate(id: string): Promise<boolean>;
   listCampaignCharacters(campaignId: string, pagination: Pagination): Promise<Page<CampaignCharacterRecord> | null>;
@@ -213,6 +231,14 @@ function sameJson(left: unknown, right: unknown) {
   return JSON.stringify(left) === JSON.stringify(right);
 }
 
+function supportsCharacterCreation(adapter: RulesAdapter | null): adapter is CharacterCreationAdapter {
+  return adapter !== null
+    && typeof adapter.getCharacterCreationSchema === 'function'
+    && typeof adapter.validateCharacterCreationChoices === 'function'
+    && typeof adapter.calculateDerivedCharacterValues === 'function'
+    && typeof adapter.prepareCharacterSheet === 'function';
+}
+
 export function createCharacterService(client: SupabaseClient): CharacterService {
   async function getRulesetAdapter(rulesetVersionId: string): Promise<{
     adapter: RulesAdapter | null;
@@ -277,6 +303,42 @@ export function createCharacterService(client: SupabaseClient): CharacterService
       if (error instanceof RulesValidationError) throw new ApiError(422, error.message);
       throw error;
     }
+    return {
+      ...attributes,
+      engine: {
+        ...engine,
+        schemaVersion: 1,
+        gameSystemId: context.system.id,
+        gameSystemSlug: context.system.slug,
+        rulesetVersionId: context.ruleset.id,
+        rulesetVersionKey: context.ruleset.version_key
+      }
+    };
+  }
+
+  async function getCreationContext(rulesetVersionId: string) {
+    const context = await getRulesetAdapter(rulesetVersionId);
+    if (!context) throw new ApiError(404, 'Ruleset não encontrado ou não publicado.');
+    if (!context.adapter || typeof context.adapter.getCharacterCreationSchema !== 'function') {
+      throw new ApiError(409, 'Esta versão não possui um adaptador de criação de personagens.');
+    }
+
+    const schema = context.adapter.getCharacterCreationSchema();
+    try {
+      validateCharacterCreationSchema(schema, rulesetVersionId);
+    } catch (error) {
+      if (error instanceof RulesValidationError) throw new ApiError(422, error.message);
+      throw error;
+    }
+    return { ...context, schema };
+  }
+
+  function addRulesetMetadata(
+    attributes: Record<string, unknown>,
+    context: NonNullable<Awaited<ReturnType<typeof getRulesetAdapter>>>
+  ) {
+    if (!context.adapter) throw new ApiError(409, 'O adaptador do ruleset não está disponível.');
+    const engine = isRecord(attributes.engine) ? attributes.engine : {};
     return {
       ...attributes,
       engine: {
@@ -422,11 +484,19 @@ export function createCharacterService(client: SupabaseClient): CharacterService
       };
     },
 
+    async getCharacterCreationSchema(rulesetVersionId) {
+      const { schema } = await getCreationContext(rulesetVersionId);
+      return schema;
+    },
+
     async createTemplate(ownerId, input) {
+      if (input.rulesetVersionId || hasRuleSheet(input.attributes)) {
+        throw new ApiError(422, 'Fichas vinculadas a um ruleset devem ser criadas pelo esquema validado dessa versão.');
+      }
       const attributes = await validateTypedSheet(
         input.attributes,
         input.level,
-        input.rulesetVersionId
+        undefined
       );
       const { data, error } = await client.from('character_templates').insert({
         owner_id: ownerId,
@@ -445,6 +515,47 @@ export function createCharacterService(client: SupabaseClient): CharacterService
       }).select(templateColumns).single();
       if (error) throwDatabaseError(error, 'create character template');
       return toTemplateRecord(data as TemplateRow);
+    },
+
+    async createTemplateFromRuleset(ownerId, input) {
+      const context = await getCreationContext(input.rulesetVersionId);
+      const adapter = context.adapter;
+      if (context.schema.availability.status !== 'available' || !supportsCharacterCreation(adapter)) {
+        throw new ApiError(
+          422,
+          context.schema.availability.reason ?? 'A criação ainda não está completa para este ruleset.'
+        );
+      }
+
+      try {
+        validateCharacterCreationChoices(context.schema, input.choices);
+        adapter.validateCharacterCreationChoices(input.choices);
+        const derivedValues = adapter.calculateDerivedCharacterValues(input.choices);
+        const preparedSheet = adapter.prepareCharacterSheet(input.choices, derivedValues);
+        adapter.validateCharacterSheet(preparedSheet.attributes, preparedSheet.level ?? null);
+        const attributes = addRulesetMetadata(preparedSheet.attributes, context);
+
+        const { data, error } = await client.from('character_templates').insert({
+          owner_id: ownerId,
+          name: input.name,
+          description: normalizeText(input.description),
+          appearance: normalizeText(input.appearance),
+          background: normalizeText(input.background),
+          race: normalizeText(preparedSheet.race),
+          character_class: normalizeText(preparedSheet.characterClass),
+          level: preparedSheet.level ?? null,
+          attributes,
+          current_hp: preparedSheet.currentHp ?? null,
+          maximum_hp: preparedSheet.maximumHp ?? null,
+          defense: preparedSheet.defense ?? null,
+          experience: preparedSheet.experience ?? null
+        }).select(templateColumns).single();
+        if (error) throwDatabaseError(error, 'create character from ruleset');
+        return toTemplateRecord(data as TemplateRow);
+      } catch (error) {
+        if (error instanceof RulesValidationError) throw new ApiError(422, error.message);
+        throw error;
+      }
     },
 
     async updateTemplate(id, input) {
