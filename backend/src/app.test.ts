@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { beforeEach, describe, it } from 'node:test';
 import request from 'supertest';
 import { createApp } from './app.js';
@@ -497,6 +498,20 @@ describe('API v1', () => {
     assert.deepEqual(response.body, {
       id: playerId,
       email: 'player@example.test'
+    });
+  });
+
+  describe('campaign owner RLS policy', () => {
+    it('keeps the authenticated owner read policy in the corrective migration', async () => {
+      const migration = await readFile(
+        new URL('../../supabase/migrations/20261213202812_allow_campaign_owners_to_read_campaigns.sql', import.meta.url),
+        'utf8'
+      );
+      assert.match(migration, /create policy "Campaign owners can read their campaigns"/i);
+      assert.match(
+        migration,
+        /on public\.campaigns for select\s+to authenticated\s+using\s*\(owner_id\s*=\s*\(select auth\.uid\(\)\)\)/i
+      );
     });
   });
 
