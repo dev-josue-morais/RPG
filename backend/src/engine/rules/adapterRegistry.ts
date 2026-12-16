@@ -1,5 +1,7 @@
 import { Dnd5e2014Adapter, dnd5e2014VersionKey } from './dnd5e2014Adapter.js';
 import { Tormenta20Jda2022Adapter, tormenta20Jda2022VersionKey } from './tormenta20Jda2022Adapter.js';
+import { OwnRpgAdapter } from './ownRpgAdapter.js';
+import { ownRpgRulesetVersionKey, ownRpgSystemSlug } from './ownRpgRules.js';
 import type { RulesAdapter } from '../types.js';
 
 export interface CampaignRulesetContext {
@@ -11,6 +13,9 @@ export interface CampaignRulesetContext {
 }
 
 export function resolveRulesAdapter(context: CampaignRulesetContext): RulesAdapter | null {
+  if (context.gameSystemSlug === ownRpgSystemSlug && context.versionKey === ownRpgRulesetVersionKey) {
+    return new OwnRpgAdapter(context.gameSystemId, context.rulesetVersionId, context.systemData);
+  }
   if (context.gameSystemSlug === 'dnd-5e' && context.versionKey === dnd5e2014VersionKey) {
     return new Dnd5e2014Adapter(context.gameSystemId, context.rulesetVersionId);
   }

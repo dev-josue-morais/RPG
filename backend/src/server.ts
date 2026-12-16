@@ -5,6 +5,10 @@ import { loadEnv } from './config/env.js';
 import { createCharacterService } from './services/characterService.js';
 import { createRpgService } from './services/rpgService.js';
 import { createRpgEngineService } from './engine/engineService.js';
+import { createOpenAiCompatibleProvider } from './ai/provider.js';
+import { createCampaignAiService } from './services/campaignAiService.js';
+import { createInventoryService } from './services/inventoryService.js';
+import { createCampaignRulesService } from './services/campaignRulesService.js';
 
 const config = loadEnv();
 const supabaseOptions = {
@@ -32,7 +36,17 @@ const app = createApp(
   config.CORS_ORIGIN,
   (accessToken) => createRpgService(createUserScopedClient(accessToken)),
   (accessToken) => createCharacterService(createUserScopedClient(accessToken)),
-  (accessToken) => createRpgEngineService(createUserScopedClient(accessToken), writerClient)
+  (accessToken) => createRpgEngineService(createUserScopedClient(accessToken), writerClient),
+  (accessToken) => {
+    const provider = createOpenAiCompatibleProvider({
+      apiKey: config.AI_API_KEY,
+      apiUrl: config.AI_API_URL,
+      model: config.AI_MODEL
+    });
+    return createCampaignAiService(createUserScopedClient(accessToken), provider);
+  },
+  (accessToken) => createInventoryService(createUserScopedClient(accessToken), writerClient),
+  (accessToken) => createCampaignRulesService(createUserScopedClient(accessToken), writerClient)
 );
 
 app.listen(config.PORT, () => {

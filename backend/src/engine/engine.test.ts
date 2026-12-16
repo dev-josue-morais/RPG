@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { validateCharacterCreationChoices, validateCharacterCreationSchema } from './characters/creationSchema.js';
+import {
+  validateCharacterCreationChoices,
+  validateCharacterCreationSchema,
+  validateCharacterPointBudget
+} from './characters/creationSchema.js';
 import { readCharacterRuleSheet } from './characters/characterSheet.js';
 import { runCharacterCheck } from './checks/checkRunner.js';
 import { DiceExpressionError, parseDiceExpression, rollDice } from './dice/roller.js';
@@ -8,6 +12,12 @@ import { ExperimentalDemoRulesAdapter } from './rules/experimentalDemoAdapter.js
 import { Dnd5e2014Adapter } from './rules/dnd5e2014Adapter.js';
 import { resolveRulesAdapter } from './rules/adapterRegistry.js';
 import { Tormenta20Jda2022Adapter } from './rules/tormenta20Jda2022Adapter.js';
+import { OwnRpgAdapter } from './rules/ownRpgAdapter.js';
+import {
+  calculateOwnRpgBudget,
+  defaultOwnRpgRules,
+  validateOwnRpgChoices
+} from './rules/ownRpgRules.js';
 
 describe('dynamic character creation schemas', () => {
   const schema = {
@@ -79,6 +89,76 @@ describe('dynamic character creation schemas', () => {
     assert.throws(() => validateCharacterCreationSchema(forwardDependency, 'creation-ruleset'), /dependência declarada/);
   });
 
+  it('valida orçamento genérico de pontos sem habilitar regras oficiais inexistentes', () => {
+    const customPointSchema = {
+      ...schema,
+      pointBudget: {
+        mode: 'point-buy' as const,
+        initialPoints: 10,
+        minimumRemaining: 0,
+        maximumRemaining: 10,
+        official: false,
+        sourceStatus: 'custom' as const,
+        sourceNote: 'Configuração própria do projeto.',
+        costs: [
+          { key: 'strength', label: 'Força', cost: 2, minimum: 0, maximum: 3, category: 'attribute' as const }
+        ]
+      }
+    };
+    const validChoices = {
+      origin: 'city',
+      path: 'scribe',
+      tags: ['lore'],
+      pointBudget: { strength: 3 }
+    };
+    validateCharacterCreationChoices(customPointSchema, validChoices);
+    validateCharacterPointBudget(customPointSchema, validChoices);
+    assert.throws(
+      () => validateCharacterCreationChoices(customPointSchema, {
+        ...validChoices,
+        pointBudget: { strength: 4 }
+      }),
+      /fora dos limites/
+    );
+  });
+
+  it('aplica créditos, dependências e mínimos do orçamento no backend', () => {
+    const pointSchema = {
+      ...schema,
+      pointBudget: {
+        mode: 'point-buy' as const,
+        initialPoints: 8,
+        minimumRemaining: 0,
+        official: false,
+        sourceStatus: 'custom' as const,
+        costs: [
+          { key: 'might', label: 'Potência', cost: 2, minimum: 1, maximum: 3, category: 'attribute' as const },
+          {
+            key: 'flaw',
+            label: 'Limitação',
+            cost: 0,
+            credit: 1,
+            maximum: 2,
+            category: 'disadvantage' as const,
+            dependsOn: [{ fieldId: 'origin', operator: 'equals' as const, value: 'city' }]
+          }
+        ]
+      }
+    };
+    validateCharacterCreationChoices(pointSchema, {
+      origin: 'city', path: 'scribe', tags: ['lore'], pointBudget: { might: 3, flaw: 2 }
+    });
+    assert.throws(() => validateCharacterCreationChoices(pointSchema, {
+      origin: 'city', path: 'scribe', tags: ['lore'], pointBudget: { might: 4 }
+    }), /fora dos limites/);
+    assert.throws(() => validateCharacterCreationChoices(pointSchema, {
+      origin: 'wild', path: 'tracker', tags: ['tracking'], pointBudget: { might: 1, flaw: 1 }
+    }), /requisitos/);
+    assert.throws(() => validateCharacterCreationChoices(pointSchema, {
+      origin: 'city', path: 'scribe', tags: ['lore'], pointBudget: {}
+    }), /fora dos limites/);
+  });
+
   it('blocks incomplete schemas and continues to read unversioned legacy sheets', () => {
     const incomplete = {
       rulesetVersionId: 'creation-ruleset',
@@ -92,6 +172,89 @@ describe('dynamic character creation schemas', () => {
       trainedSkills: [],
       trainedResistances: []
     });
+  });
+});
+
+describe('Sistema Próprio — RPG', () => {
+  it('recalcula gastos, créditos, limites e requisitos no backend', () => {
+    const choices = {
+      attributes: { strength: 3 },
+      skills: { athletics: 2 },
+      advantages: { fieldwise: 1 },
+      disadvantages: { frail: 1 }
+    };
+    assert.deepEqual(calculateOwnRpgBudget(defaultOwnRpgRules, choices), {
+      spent: 7,
+      credits: 2,
+      attributesSpent: 3,
+      skillsSpent: 2,
+      advantagesChosen: 1,
+      disadvantagesChosen: 1,
+      remaining: 15
+    });
+    validateOwnRpgChoices(defaultOwnRpgRules, choices);
+
+    const categoryLimit = structuredClone(defaultOwnRpgRules);
+    assert.throws(() => validateOwnRpgChoices(categoryLimit, {
+      attributes: { strength: 5, agility: 5, vigor: 5, intellect: 5 },
+      skills: {}, advantages: {}, disadvantages: {}
+    }), /categoria/);
+
+    const negativeBudget = structuredClone(defaultOwnRpgRules);
+    negativeBudget.maximumAttributePoints = 100;
+    assert.throws(() => validateOwnRpgChoices(negativeBudget, {
+      attributes: { strength: 5, agility: 5, vigor: 5, intellect: 5, perception: 5, presence: 5 },
+      skills: {}, advantages: {}, disadvantages: {}
+    }), /orçamento/);
+
+    const creditLimit = structuredClone(defaultOwnRpgRules);
+    creditLimit.maximumDisadvantageCredits = 1;
+    assert.throws(() => validateOwnRpgChoices(creditLimit, {
+      attributes: {}, skills: {}, advantages: {}, disadvantages: { frail: 1 }
+    }), /créditos/);
+  });
+
+  it('aplica requisitos, incompatibilidades e modificadores estruturados nos testes', () => {
+    const rules = structuredClone(defaultOwnRpgRules);
+    rules.skills[0].requirements = [{ kind: 'attribute', key: 'strength', minimum: 2 }];
+    rules.advantages[0].incompatibleWith = [{ kind: 'skill', key: 'athletics', minimum: 1 }];
+    assert.throws(() => validateOwnRpgChoices(rules, {
+      attributes: { strength: 1 }, skills: { athletics: 1 }, advantages: {}, disadvantages: {}
+    }), /requisitos/);
+    assert.throws(() => validateOwnRpgChoices(rules, {
+      attributes: { strength: 2 }, skills: { athletics: 1 },
+      advantages: { quick_reflexes: 1 }, disadvantages: {}
+    }), /incompatível/);
+
+    const adapter = new OwnRpgAdapter('own-system', 'own-ruleset');
+    const result = runCharacterCheck(adapter, {
+      characterId: 'own-character',
+      level: null,
+      kind: 'skill',
+      attribute: 'survival',
+      attributes: {
+        engine: {
+          profile: 'own-rpg-v1',
+          stats: { perception: 1 },
+          skills: { survival: 1 },
+          advantages: { fieldwise: 1 },
+          disadvantages: {}
+        }
+      },
+      difficulty: 10,
+      rulesetVersionId: 'own-ruleset'
+    }, () => 0.5);
+    assert.equal(result.finalResult, 14);
+    assert.equal(result.governingAttribute, 'perception');
+    assert.throws(() => runCharacterCheck(adapter, {
+      characterId: 'own-character',
+      level: null,
+      kind: 'resistance',
+      attribute: 'strength',
+      attributes: { engine: { profile: 'own-rpg-v1', stats: { strength: 2 }, skills: {}, advantages: {}, disadvantages: {} } },
+      difficulty: 10,
+      rulesetVersionId: 'own-ruleset'
+    }), /resistência/);
   });
 });
 

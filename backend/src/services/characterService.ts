@@ -1,7 +1,12 @@
 import type { PostgrestError, SupabaseClient } from '@supabase/supabase-js';
 import { ApiError } from '../errors/ApiError.js';
-import { validateCharacterCreationChoices, validateCharacterCreationSchema } from '../engine/characters/creationSchema.js';
+import {
+  validateCharacterCreationChoices,
+  validateCharacterCreationSchema,
+} from '../engine/characters/creationSchema.js';
 import { resolveRulesAdapter } from '../engine/rules/adapterRegistry.js';
+import { ownRpgSystemSlug, validateOwnRpgRules } from '../engine/rules/ownRpgRules.js';
+import { OwnRpgAdapter } from '../engine/rules/ownRpgAdapter.js';
 import {
   RulesValidationError,
   type CharacterCreationChoices,
@@ -63,6 +68,7 @@ export type CampaignCharacterStatus = 'active' | 'inactive' | 'retired';
 export interface CampaignCharacterRecord extends Omit<CharacterFields, 'description' | 'appearance' | 'background'> {
   id: string;
   campaignId: string;
+  ownerId: string;
   templateId: string | null;
   notes: string | null;
   status: CampaignCharacterStatus;
@@ -125,6 +131,7 @@ interface TemplateRow {
 interface CampaignCharacterRow {
   id: string;
   campaign_id: string;
+  owner_id: string;
   template_id: string | null;
   name: string;
   race: string | null;
@@ -164,7 +171,7 @@ interface CampaignRulesRow {
 const templateColumns =
   'id,name,description,appearance,background,race,character_class,level,attributes,current_hp,maximum_hp,defense,experience,created_at,updated_at';
 const campaignCharacterColumns =
-  'id,campaign_id,template_id,name,race,character_class,level,attributes,current_hp,maximum_hp,defense,experience,notes,status,created_at,updated_at';
+  'id,campaign_id,owner_id,template_id,name,race,character_class,level,attributes,current_hp,maximum_hp,defense,experience,notes,status,created_at,updated_at';
 
 function throwDatabaseError(error: PostgrestError, operation: string): never {
   if (error.code === '23505') throw new ApiError(409, 'Já existe um registro com esses dados.');
@@ -198,6 +205,7 @@ function toCampaignCharacterRecord(row: CampaignCharacterRow): CampaignCharacter
   return {
     id: row.id,
     campaignId: row.campaign_id,
+    ownerId: row.owner_id,
     templateId: row.template_id,
     name: row.name,
     race: row.race,
@@ -319,6 +327,9 @@ export function createCharacterService(client: SupabaseClient): CharacterService
   async function getCreationContext(rulesetVersionId: string) {
     const context = await getRulesetAdapter(rulesetVersionId);
     if (!context) throw new ApiError(404, 'Ruleset não encontrado ou não publicado.');
+    if (context.system.slug !== ownRpgSystemSlug) {
+      throw new ApiError(409, 'Novos personagens usam exclusivamente o Sistema Próprio — RPG. Fichas legadas continuam disponíveis para edição.');
+    }
     if (!context.adapter || typeof context.adapter.getCharacterCreationSchema !== 'function') {
       throw new ApiError(409, 'Esta versão não possui um adaptador de criação de personagens.');
     }
@@ -355,6 +366,7 @@ export function createCharacterService(client: SupabaseClient): CharacterService
   async function campaignAdapter(campaignId: string): Promise<{
     campaign: CampaignRulesRow;
     adapter: RulesAdapter | null;
+    context: NonNullable<Awaited<ReturnType<typeof getRulesetAdapter>>> | null;
   }> {
     const { data: campaign, error: campaignError } = await client.from('campaigns')
       .select('id,game_system_id,ruleset_version_id')
@@ -365,9 +377,9 @@ export function createCharacterService(client: SupabaseClient): CharacterService
 
     const context = await getRulesetAdapter(campaign.ruleset_version_id);
     if (!context || context.system.id !== campaign.game_system_id) {
-      return { campaign: campaign as CampaignRulesRow, adapter: null };
+      return { campaign: campaign as CampaignRulesRow, adapter: null, context: null };
     }
-    return { campaign: campaign as CampaignRulesRow, adapter: context.adapter };
+    return { campaign: campaign as CampaignRulesRow, adapter: context.adapter, context };
   }
 
   async function validateCampaignSheet(
@@ -375,10 +387,36 @@ export function createCharacterService(client: SupabaseClient): CharacterService
     attributes: Record<string, unknown>,
     level: number | null
   ) {
-    const { campaign, adapter } = await campaignAdapter(campaignId);
+    const { campaign, adapter: publishedAdapter, context } = await campaignAdapter(campaignId);
+    let adapter = publishedAdapter;
     if (!adapter) {
       if (!hasRuleSheet(attributes)) return attributes;
       throw new ApiError(422, 'O ruleset da campanha não possui um adaptador de ficha publicado.');
+    }
+    let campaignRuleVersionId: string | null = null;
+    if (context?.system.slug === ownRpgSystemSlug) {
+      const currentEngine = isRecord(attributes.engine) ? attributes.engine : {};
+      let versionQuery = client.from('campaign_rule_versions')
+        .select('id,rules')
+        .eq('campaign_id', campaignId);
+      versionQuery = typeof currentEngine.campaignRuleVersionId === 'string'
+        ? versionQuery.eq('id', currentEngine.campaignRuleVersionId)
+        : versionQuery.order('version', { ascending: false }).limit(1);
+      const { data: ruleVersion, error } = await versionQuery.maybeSingle();
+      if (error) throwDatabaseError(error, 'load campaign rules for character sheet');
+      if (!ruleVersion) throw new ApiError(409, 'A campanha não possui uma versão válida das regras próprias.');
+      let rules: ReturnType<typeof validateOwnRpgRules>;
+      try {
+        rules = validateOwnRpgRules(ruleVersion.rules);
+      } catch (validationError) {
+        if (validationError instanceof RulesValidationError) throw new ApiError(422, validationError.message);
+        throw validationError;
+      }
+      adapter = new OwnRpgAdapter(campaign.game_system_id, campaign.ruleset_version_id, {
+        ...context.ruleset.system_data,
+        campaignRules: rules
+      });
+      campaignRuleVersionId = ruleVersion.id;
     }
     try {
       adapter.validateCharacterSheet(attributes, level);
@@ -407,7 +445,8 @@ export function createCharacterService(client: SupabaseClient): CharacterService
         gameSystemId: campaign.game_system_id,
         gameSystemSlug: systemResult.data.slug,
         rulesetVersionId: campaign.ruleset_version_id,
-        rulesetVersionKey: versionResult.data.version_key
+        rulesetVersionKey: versionResult.data.version_key,
+        ...(campaignRuleVersionId ? { campaignRuleVersionId } : {})
       }
     };
   }

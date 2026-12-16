@@ -148,9 +148,34 @@ export interface CharacterCreationSchema {
     reason?: string;
   };
   steps: CharacterCreationStep[];
+  pointBudget?: CharacterPointBudget;
 }
 
 export type CharacterCreationChoices = Record<string, unknown>;
+
+export interface CharacterPointCost {
+  key: string;
+  label: string;
+  cost: number;
+  credit?: number;
+  minimum?: number;
+  maximum?: number;
+  category: 'attribute' | 'skill' | 'advantage' | 'disadvantage' | 'other';
+  dependsOn?: CharacterCreationDependency[];
+  effects?: Record<string, unknown>;
+  officialRule?: boolean;
+}
+
+export interface CharacterPointBudget {
+  mode: 'point-buy';
+  initialPoints: number;
+  minimumRemaining: number;
+  maximumRemaining?: number;
+  costs: CharacterPointCost[];
+  official: boolean;
+  sourceStatus: 'verified' | 'unverified' | 'custom';
+  sourceNote?: string;
+}
 
 export interface PreparedCharacterSheet {
   attributes: Record<string, unknown>;

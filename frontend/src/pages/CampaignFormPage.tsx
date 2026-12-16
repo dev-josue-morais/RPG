@@ -80,6 +80,8 @@ export function CampaignFormPage() {
         });
       } else if (worldResult) {
         setWorldName(worldResult.world.name);
+        const ownSystem = systemsResult.items.find((system) => system.slug === 'sistema-proprio-rpg');
+        if (ownSystem) setForm((current) => ({ ...current, gameSystemId: ownSystem.id }));
       }
     };
     void loadPage()
@@ -128,6 +130,7 @@ export function CampaignFormPage() {
     ? `/campanhas/${campaignId}`
     : worldId ? `/mundos/${worldId}` : '/mundos';
   const isStarted = Boolean(campaign?.startedAt);
+  const isLegacyCampaign = Boolean(editing && campaign && campaign.gameSystemSlug !== 'sistema-proprio-rpg');
   const noPlayableRuleset = Boolean(selectedSystem && !loadingRulesets && rulesets.length === 0);
 
   function setField<K extends keyof CampaignFormValues>(field: K, value: CampaignFormValues[K]) {
@@ -189,7 +192,7 @@ export function CampaignFormPage() {
       {worldName && <p className="page-intro">Mundo: <strong>{worldName}</strong></p>}
       {isStarted && <p className="notice">A campanha já foi iniciada. O sistema e o ruleset estão bloqueados para preservar a continuidade.</p>}
 
-      {systems.length === 0 ? (
+      {systems.length === 0 && !editing ? (
         <div className="empty-state compact-empty">
           <h2>Nenhum sistema publicado</h2>
           <p>Não há sistemas de RPG publicados para criar uma campanha neste momento.</p>
@@ -203,24 +206,22 @@ export function CampaignFormPage() {
 
           <div className="form-columns">
             <div>
-              <label htmlFor="campaign-system">Sistema de RPG</label>
-              <select id="campaign-system" value={form.gameSystemId} onChange={(event) => {
-                setField('gameSystemId', event.target.value);
-                setField('rulesetVersionId', '');
-              }} required disabled={isStarted}>
-                <option value="" disabled>Selecione um sistema</option>
-                {systems.map((system) => <option value={system.id} key={system.id}>{system.name}</option>)}
-              </select>
+              <span className="field-label">Sistema de RPG</span>
+              {isLegacyCampaign ? (
+                <p className="read-only-field">{campaign?.gameSystemName} · campanha histórica; os registros serão preservados.</p>
+              ) : (
+                <p className="read-only-field">Sistema Próprio — RPG</p>
+              )}
             </div>
             <div>
-              <label htmlFor="campaign-ruleset">Versão do ruleset</label>
-              <select id="campaign-ruleset" value={form.rulesetVersionId} onChange={(event) => setField('rulesetVersionId', event.target.value)} required disabled={isStarted || loadingRulesets || rulesets.length === 0}>
-                <option value="" disabled>Selecione uma versão publicada</option>
-                {rulesets.map((ruleset) => <option value={ruleset.id} key={ruleset.id}>{ruleset.versionKey}</option>)}
-                {isStarted && campaign?.rulesetVersion && !rulesets.some((item) => item.id === campaign.rulesetVersionId) && (
-                  <option value={campaign.rulesetVersionId}>{campaign.rulesetVersion}</option>
-                )}
-              </select>
+              <label htmlFor="campaign-ruleset">Versão base das regras</label>
+              {isLegacyCampaign ? (
+                <p className="read-only-field">{campaign?.rulesetVersion || 'Versão histórica'}</p>
+              ) : (
+                <p className="read-only-field">
+                  {loadingRulesets ? 'Carregando livro de regras...' : `Livro de regras v${rulesets[0]?.versionKey ?? 'indisponível'}`}
+                </p>
+              )}
             </div>
           </div>
           {loadingRulesets && <p className="form-hint" role="status">Carregando versões publicadas...</p>}

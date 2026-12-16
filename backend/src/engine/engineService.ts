@@ -115,7 +115,7 @@ export function createRpgEngineService(
     return data as CampaignRow;
   }
 
-  async function getAdapter(campaign: CampaignRow) {
+  async function getAdapter(campaign: CampaignRow, campaignRuleVersionId?: string) {
     const injected = adapters.find((candidate) =>
       candidate.systemId === campaign.game_system_id
       && candidate.rulesetVersionId === campaign.ruleset_version_id
@@ -138,12 +138,32 @@ export function createRpgEngineService(
     if (!system || !version || !system.is_published || version.status !== 'published') return null;
 
     try {
+      let systemData = (version as RulesetVersionRow).system_data;
+      if ((system as GameSystemRow).slug === 'sistema-proprio-rpg') {
+        let query = userClient.from('campaign_rule_versions')
+          .select('id,rules')
+          .eq('campaign_id', campaign.id);
+        query = campaignRuleVersionId
+          ? query.eq('id', campaignRuleVersionId)
+          : query.order('version', { ascending: false }).limit(1);
+        const { data: ruleVersion, error: ruleVersionError } = await query.maybeSingle();
+        if (ruleVersionError) databaseFailure('load campaign rule snapshot for game check', ruleVersionError);
+        if (!ruleVersion) {
+          throw new ApiError(
+            campaignRuleVersionId ? 422 : 409,
+            campaignRuleVersionId
+              ? 'A versão de regras da ficha não pertence a esta campanha.'
+              : 'A campanha não possui uma versão válida das regras próprias.'
+          );
+        }
+        systemData = { ...systemData, campaignRules: ruleVersion.rules };
+      }
       return resolveRulesAdapter({
         gameSystemId: campaign.game_system_id,
         gameSystemSlug: (system as GameSystemRow).slug,
         rulesetVersionId: campaign.ruleset_version_id,
         versionKey: (version as RulesetVersionRow).version_key,
-        systemData: (version as RulesetVersionRow).system_data
+        systemData
       });
     } catch (error) {
       if (error instanceof RulesValidationError) throw new ApiError(422, error.message);
@@ -223,12 +243,21 @@ export function createRpgEngineService(
       if (error) databaseFailure('load campaign character for game check', error);
       if (!character) throw new ApiError(404, 'Personagem não encontrado nesta campanha ou sem acesso.');
 
-      const adapter = await getAdapter(campaign);
+      const actor = character as CampaignCharacterRow;
+      const characterEngine = actor.attributes.engine;
+      const engineRecord = typeof characterEngine === 'object' && characterEngine !== null && !Array.isArray(characterEngine)
+        ? characterEngine as Record<string, unknown>
+        : null;
+      const campaignRuleVersionId = typeof characterEngine === 'object' && characterEngine !== null
+        && !Array.isArray(characterEngine)
+        && typeof engineRecord?.campaignRuleVersionId === 'string'
+        ? engineRecord.campaignRuleVersionId
+        : undefined;
+      const adapter = await getAdapter(campaign, campaignRuleVersionId);
       if (!adapter) {
         throw new ApiError(422, 'Testes automáticos de regras estão indisponíveis para o ruleset desta campanha.');
       }
 
-      const actor = character as CampaignCharacterRow;
       let check: CheckResult;
       try {
         check = runCharacterCheck(adapter, {

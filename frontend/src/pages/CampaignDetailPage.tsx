@@ -5,6 +5,9 @@ import { rpgApi, type Campaign, type CampaignStatus } from '../lib/api';
 import { campaignStatusLabel } from './WorldsPage';
 import { CampaignCharactersSection } from '../components/CampaignCharactersSection';
 import { CampaignDiceSection } from '../components/CampaignDiceSection';
+import { CampaignAiSection } from '../components/CampaignAiSection';
+import { CampaignInventorySection } from '../components/CampaignInventorySection';
+import { CampaignRulesSection } from '../components/CampaignRulesSection';
 
 function difficultyLabel(difficulty: Campaign['difficulty']) {
   const labels: Record<Campaign['difficulty'], string> = {
@@ -110,8 +113,17 @@ export function CampaignDetailPage() {
           <p>{campaign.openingScene}</p>
         </article>
       )}
+      {campaign.gameSystemSlug === 'sistema-proprio-rpg' && (
+        <CampaignRulesSection
+          campaignId={campaign.id}
+          ownerId={campaign.ownerId}
+          editable
+        />
+      )}
       <CampaignCharactersSection campaignId={campaign.id} />
       <CampaignDiceSection campaignId={campaign.id} />
+      <CampaignInventorySection campaignId={campaign.id} />
+      <CampaignAiSection campaignId={campaign.id} />
       {error && <p className="form-error" role="alert">{error}</p>}
 
       <div className="campaign-actions">

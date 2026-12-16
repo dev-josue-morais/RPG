@@ -1,6 +1,7 @@
 import type { PostgrestError, SupabaseClient } from '@supabase/supabase-js';
 import { ApiError } from '../errors/ApiError.js';
 import { resolveRulesAdapter } from '../engine/rules/adapterRegistry.js';
+import { ownRpgSystemSlug } from '../engine/rules/ownRpgRules.js';
 import { RulesValidationError, type RuleCheckOptions } from '../engine/types.js';
 
 export interface Pagination {
@@ -49,6 +50,7 @@ export type CampaignPatch = Partial<Omit<CampaignInput, 'worldId'>> & {
 
 export interface CampaignRecord extends Omit<CampaignInput, 'worldId' | 'gameSystemId' | 'rulesetVersionId'> {
   id: string;
+  ownerId: string;
   worldId: string;
   worldName: string | null;
   gameSystemId: string;
@@ -110,6 +112,7 @@ interface WorldRow {
 
 interface CampaignRow {
   id: string;
+  owner_id: string;
   world_id: string;
   name: string;
   description: string | null;
@@ -166,6 +169,7 @@ function toCampaignRecord(
 ): CampaignRecord {
   return {
     id: row.id,
+    ownerId: row.owner_id,
     worldId: row.world_id,
     worldName: related.worldName ?? null,
     name: row.name,
@@ -224,7 +228,7 @@ export function createRpgService(client: SupabaseClient): RpgService {
 
   async function loadCampaignPage(pagination: Pagination, worldId?: string) {
     let query = client.from('campaigns')
-      .select('id,world_id,name,description,game_system_id,ruleset_version_id,opening_scene,narrative_style,difficulty,language,status,started_at,created_at,updated_at', { count: 'exact' });
+      .select('id,owner_id,world_id,name,description,game_system_id,ruleset_version_id,opening_scene,narrative_style,difficulty,language,status,started_at,created_at,updated_at', { count: 'exact' });
 
     if (worldId) query = query.eq('world_id', worldId);
 
@@ -272,6 +276,15 @@ export function createRpgService(client: SupabaseClient): RpgService {
     throw new ApiError(422, 'Selecione uma versão publicada do sistema de RPG escolhido.');
   }
 
+  async function ensureOwnRpgSystem(gameSystemId: string) {
+    const { data, error } = await client.from('game_systems')
+      .select('slug').eq('id', gameSystemId).maybeSingle();
+    if (error) throwDatabaseError(error, 'validate own RPG system');
+    if (data?.slug !== ownRpgSystemSlug) {
+      throw new ApiError(422, 'Novas campanhas utilizam exclusivamente o Sistema Próprio — RPG.');
+    }
+  }
+
   async function createCampaignRecord(ownerId: string, input: CampaignInput) {
     const { data: world, error: worldError } = await client.from('worlds')
       .select('id')
@@ -281,6 +294,7 @@ export function createRpgService(client: SupabaseClient): RpgService {
     if (!world) throw new ApiError(404, 'Mundo não encontrado.');
 
     await ensurePublishedRuleset(input.gameSystemId, input.rulesetVersionId);
+    await ensureOwnRpgSystem(input.gameSystemId);
 
     const { data, error } = await client.from('campaigns').insert({
       world_id: input.worldId,
@@ -293,7 +307,7 @@ export function createRpgService(client: SupabaseClient): RpgService {
       narrative_style: input.narrativeStyle,
       difficulty: input.difficulty,
       language: input.language
-    }).select('id,world_id,name,description,game_system_id,ruleset_version_id,opening_scene,narrative_style,difficulty,language,status,started_at,created_at,updated_at')
+    }).select('id,owner_id,world_id,name,description,game_system_id,ruleset_version_id,opening_scene,narrative_style,difficulty,language,status,started_at,created_at,updated_at')
       .single();
     if (error) throwDatabaseError(error, 'create campaign');
 
@@ -389,7 +403,7 @@ export function createRpgService(client: SupabaseClient): RpgService {
 
     async getCampaign(id) {
       const { data, error } = await client.from('campaigns')
-        .select('id,world_id,name,description,game_system_id,ruleset_version_id,opening_scene,narrative_style,difficulty,language,status,started_at,created_at,updated_at')
+        .select('id,owner_id,world_id,name,description,game_system_id,ruleset_version_id,opening_scene,narrative_style,difficulty,language,status,started_at,created_at,updated_at')
         .eq('id', id)
         .maybeSingle();
       if (error) throwDatabaseError(error, 'get campaign');
@@ -423,7 +437,10 @@ export function createRpgService(client: SupabaseClient): RpgService {
 
       const gameSystemId = input.gameSystemId ?? current.game_system_id;
       const rulesetVersionId = input.rulesetVersionId ?? current.ruleset_version_id;
-      if (rulesetChanged) await ensurePublishedRuleset(gameSystemId, rulesetVersionId);
+      if (rulesetChanged) {
+        await ensurePublishedRuleset(gameSystemId, rulesetVersionId);
+        await ensureOwnRpgSystem(gameSystemId);
+      }
 
       const values = {
         ...(input.name !== undefined ? { name: input.name } : {}),
@@ -438,7 +455,7 @@ export function createRpgService(client: SupabaseClient): RpgService {
       };
       const { data, error } = await client.from('campaigns').update(values)
         .eq('id', id)
-        .select('id,world_id,name,description,game_system_id,ruleset_version_id,opening_scene,narrative_style,difficulty,language,status,started_at,created_at,updated_at')
+        .select('id,owner_id,world_id,name,description,game_system_id,ruleset_version_id,opening_scene,narrative_style,difficulty,language,status,started_at,created_at,updated_at')
         .maybeSingle();
       if (error) throwDatabaseError(error, 'update campaign');
       if (!data) return null;
@@ -459,6 +476,7 @@ export function createRpgService(client: SupabaseClient): RpgService {
       const { data, error } = await client.from('game_systems')
         .select('id,slug,name,description')
         .eq('is_published', true)
+        .eq('slug', ownRpgSystemSlug)
         .order('name', { ascending: true });
       if (error) throwDatabaseError(error, 'list game systems');
       return (data ?? []) as GameSystemRecord[];

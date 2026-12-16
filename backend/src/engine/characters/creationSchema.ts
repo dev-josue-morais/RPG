@@ -211,7 +211,66 @@ export function validateCharacterCreationChoices(
   const fields = allFields(schema);
   const fieldIds = new Set(fields.map((field) => field.id));
   for (const key of Object.keys(choices)) {
+    if (key === 'pointBudget' && schema.pointBudget) continue;
     if (!fieldIds.has(key)) throw new RulesValidationError(`O campo "${key}" não existe neste esquema de criação.`);
   }
   for (const field of fields) validateField(field, choices[field.id], choices);
+  validateCharacterPointBudget(schema, choices);
+}
+
+export function validateCharacterPointBudget(
+  schema: CharacterCreationSchema,
+  choices: CharacterCreationChoices
+) {
+  const budget = schema.pointBudget;
+  if (!budget) return;
+  if (!Number.isSafeInteger(budget.initialPoints) || budget.initialPoints < 0
+    || !Number.isSafeInteger(budget.minimumRemaining) || budget.minimumRemaining < 0
+    || budget.maximumRemaining !== undefined
+    && (!Number.isSafeInteger(budget.maximumRemaining) || budget.maximumRemaining < budget.minimumRemaining)) {
+    throw new RulesValidationError('O orçamento de pontos contém limites inválidos.');
+  }
+  if ((budget.sourceStatus === 'verified') !== budget.official) {
+    throw new RulesValidationError('Orçamento marcado como verificado deve declarar a regra oficial.');
+  }
+
+  const selected = isRecord(choices.pointBudget) ? choices.pointBudget : {};
+  let used = 0;
+  let remaining = budget.initialPoints;
+  const keys = new Set<string>();
+  for (const cost of budget.costs) {
+    if (!cost.key.trim() || keys.has(cost.key) || !cost.label.trim()) {
+      throw new RulesValidationError('O orçamento contém custos inválidos ou duplicados.');
+    }
+    keys.add(cost.key);
+    if (!Number.isFinite(cost.cost) || cost.cost < 0
+      || cost.credit !== undefined && (!Number.isFinite(cost.credit) || cost.credit < 0)
+      || cost.category === 'disadvantage' && cost.credit === undefined
+      || cost.minimum !== undefined && (!Number.isSafeInteger(cost.minimum) || cost.minimum < 0)
+      || cost.maximum !== undefined && (!Number.isSafeInteger(cost.maximum) || cost.maximum < 0)
+      || cost.minimum !== undefined && cost.maximum !== undefined && cost.minimum > cost.maximum) {
+      throw new RulesValidationError(`O custo de "${cost.label}" é inválido.`);
+    }
+    const value = selected[cost.key] ?? 0;
+    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < (cost.minimum ?? 0)
+      || (cost.maximum !== undefined && value > cost.maximum)) {
+      throw new RulesValidationError(`O valor de "${cost.label}" está fora dos limites permitidos.`);
+    }
+    const dependencies = cost.dependsOn ?? [];
+    if (value > 0 && !matchesDependencies(dependencies, choices)) {
+      throw new RulesValidationError(`Os requisitos de "${cost.label}" não foram atendidos.`);
+    }
+    const quantity = cost.category === 'disadvantage'
+      ? -(cost.credit ?? 0) * value
+      : cost.cost * value;
+    used += quantity;
+  }
+  for (const key of Object.keys(selected)) {
+    if (!keys.has(key)) throw new RulesValidationError(`A característica "${key}" não pertence ao orçamento disponível.`);
+  }
+  remaining = budget.initialPoints - used;
+  if (remaining < budget.minimumRemaining
+    || (budget.maximumRemaining !== undefined && remaining > budget.maximumRemaining)) {
+    throw new RulesValidationError('O orçamento de pontos ficou fora dos limites permitidos.');
+  }
 }

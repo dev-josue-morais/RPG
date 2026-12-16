@@ -12,7 +12,10 @@ const envSchema = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(3001),
   CORS_ORIGIN: z.string().url().refine((value) => new URL(value).origin === value, {
     message: 'Informe somente a origem do frontend, sem caminho.'
-  })
+  }),
+  AI_API_KEY: z.string().min(1).optional(),
+  AI_API_URL: z.string().url().optional(),
+  AI_MODEL: z.string().trim().min(1).optional()
 });
 
 export function loadEnv(source: NodeJS.ProcessEnv = process.env) {

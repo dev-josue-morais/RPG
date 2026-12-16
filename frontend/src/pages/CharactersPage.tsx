@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useAuth } from '../auth/AuthProvider';
 import { CampaignCharacterStatusBadge } from '../components/CampaignCharacterStatusBadge';
+import { CharacterInventoryPanel } from '../components/CharacterInventoryPanel';
 import {
   rpgApi,
   type CampaignCharacter,
@@ -9,6 +10,7 @@ import {
   type CharacterCreationDependency,
   type CharacterCreationField,
   type CharacterCreationOption,
+  type CharacterPointBudget,
   type CharacterCreationSchema,
   type CharacterFields,
   type CharacterTemplate,
@@ -132,7 +134,37 @@ function creationChoicesForSubmit(schema: CharacterCreationSchema, values: Recor
       }
     }
   }
+  if (schema.pointBudget && isRecord(values.pointBudget)) {
+    const allowedKeys = new Set(schema.pointBudget.costs.map((cost) => cost.key));
+    const pointChoices = Object.fromEntries(
+      Object.entries(values.pointBudget).filter(([key, value]) => allowedKeys.has(key) && typeof value === 'number')
+    );
+    choices.pointBudget = pointChoices;
+  }
   return choices;
+}
+
+function pointBudgetTotals(budget: CharacterPointBudget, values: Record<string, unknown>) {
+  const selections = isRecord(values.pointBudget) ? values.pointBudget : {};
+  let spent = 0;
+  let credits = 0;
+  let valid = true;
+  for (const cost of budget.costs) {
+    const amount = selections[cost.key] ?? 0;
+    if (typeof amount !== 'number' || !Number.isSafeInteger(amount)
+      || amount < (cost.minimum ?? 0)
+      || (cost.maximum !== undefined && amount > cost.maximum)
+      || amount > 0 && !isCreationItemVisible(cost.dependsOn, values)) {
+      valid = false;
+      continue;
+    }
+    if (cost.category === 'disadvantage') credits += (cost.credit ?? 0) * amount;
+    else spent += cost.cost * amount;
+  }
+  const remaining = budget.initialPoints - spent + credits;
+  if (remaining < budget.minimumRemaining
+    || (budget.maximumRemaining !== undefined && remaining > budget.maximumRemaining)) valid = false;
+  return { spent, credits, remaining, valid };
 }
 
 function validateCreationStep(
@@ -214,6 +246,15 @@ function CharacterRuleSheet({ attributes }: { attributes: Record<string, unknown
     return <pre className="character-attributes">{JSON.stringify(attributes, null, 2)}</pre>;
   }
   const details = readAttributes(draft.details);
+  const labels = isRecord(engine.labels) ? engine.labels : {};
+  const attributeLabels = isRecord(labels.attributes) ? labels.attributes : {};
+  const skillLabels = isRecord(labels.skills) ? labels.skills : {};
+  const advantageLabels = isRecord(labels.advantages) ? labels.advantages : {};
+  const disadvantageLabels = isRecord(labels.disadvantages) ? labels.disadvantages : {};
+  const skills = isRecord(engine.skills) ? engine.skills : {};
+  const advantages = isRecord(engine.advantages) ? engine.advantages : {};
+  const disadvantages = isRecord(engine.disadvantages) ? engine.disadvantages : {};
+  const profile = isRecord(engine.characterProfile) ? engine.characterProfile : {};
   return (
     <>
       {typeof engine.gameSystemSlug === 'string' && (
@@ -222,10 +263,31 @@ function CharacterRuleSheet({ attributes }: { attributes: Record<string, unknown
         </p>
       )}
       <div className="world-facts">
-        {entries.map(([key, value]) => <div key={key}><span>{key}</span><strong>{value}</strong></div>)}
+        {entries.map(([key, value]) => <div key={key}><span>{typeof attributeLabels[key] === 'string' ? attributeLabels[key] : key}</span><strong>{value}</strong></div>)}
       </div>
       {draft.trainedSkills.length > 0 && <p><strong>Perícias treinadas:</strong> {draft.trainedSkills.join(', ')}</p>}
       {draft.trainedResistances.length > 0 && <p><strong>Resistências treinadas:</strong> {draft.trainedResistances.join(', ')}</p>}
+      {Object.entries(skills).some(([, rank]) => typeof rank === 'number' && rank > 0) && (
+        <p><strong>Perícias:</strong> {Object.entries(skills)
+          .filter(([, rank]) => typeof rank === 'number' && rank > 0)
+          .map(([key, rank]) => `${typeof skillLabels[key] === 'string' ? skillLabels[key] : key} ${rank}`)
+          .join(', ')}</p>
+      )}
+      {Object.entries(advantages).some(([, rank]) => typeof rank === 'number' && rank > 0) && (
+        <p><strong>Vantagens:</strong> {Object.entries(advantages)
+          .filter(([, rank]) => typeof rank === 'number' && rank > 0)
+          .map(([key]) => typeof advantageLabels[key] === 'string' ? advantageLabels[key] : key)
+          .join(', ')}</p>
+      )}
+      {Object.entries(disadvantages).some(([, rank]) => typeof rank === 'number' && rank > 0) && (
+        <p><strong>Desvantagens:</strong> {Object.entries(disadvantages)
+          .filter(([, rank]) => typeof rank === 'number' && rank > 0)
+          .map(([key]) => typeof disadvantageLabels[key] === 'string' ? disadvantageLabels[key] : key)
+          .join(', ')}</p>
+      )}
+      {typeof profile.description === 'string' && profile.description && <p><strong>Conceito:</strong> {profile.description}</p>}
+      {typeof profile.appearance === 'string' && profile.appearance && <p><strong>Aparência:</strong> {profile.appearance}</p>}
+      {typeof profile.background === 'string' && profile.background && <p><strong>História e objetivos:</strong> {profile.background}</p>}
       {Object.keys(details).length > 0 && <pre className="character-attributes">{JSON.stringify(details, null, 2)}</pre>}
     </>
   );
@@ -328,6 +390,83 @@ function CharacterCreationStepFields({
         );
       })}
     </>
+  );
+}
+
+function CharacterPointBudgetSection({
+  budget,
+  values,
+  onChange
+}: {
+  budget: CharacterPointBudget;
+  values: Record<string, unknown>;
+  onChange: (values: Record<string, number>) => void;
+}) {
+  const selections = isRecord(values.pointBudget) ? values.pointBudget : {};
+  const totals = pointBudgetTotals(budget, values);
+  return (
+    <section className="point-budget" aria-labelledby="point-budget-heading">
+      <div className="section-heading">
+        <div>
+          <p className="eyebrow">ORÇAMENTO DO RULESET</p>
+          <h2 id="point-budget-heading">Distribuição de pontos</h2>
+        </div>
+        <span className={`status-badge ${totals.valid ? 'status-active' : 'status-paused'}`}>
+          Saldo: {totals.remaining}
+        </span>
+      </div>
+      <p className="form-hint">
+        Pontuação inicial: {budget.initialPoints} · Utilizados: {totals.spent} · Créditos: {totals.credits}
+        {' · '}Saldo permitido: {budget.minimumRemaining}
+        {budget.maximumRemaining === undefined ? '+' : `–${budget.maximumRemaining}`}
+      </p>
+      <p className="form-hint">
+        {budget.sourceStatus === 'custom' ? 'Configuração personalizada do ruleset.' :
+          budget.sourceStatus === 'verified' ? 'Custos identificados como verificados para este ruleset.' :
+            'Custos ainda não verificados; não devem ser tratados como regras oficiais.'}
+        {budget.sourceNote ? ` ${budget.sourceNote}` : ''}
+      </p>
+      <div className="point-budget-options">
+        {budget.costs.map((cost) => {
+          const visible = isCreationItemVisible(cost.dependsOn, values);
+          const selected = typeof selections[cost.key] === 'number' ? selections[cost.key] as number : 0;
+          return (
+            <label className="point-budget-option" key={cost.key}>
+              <span>
+                <strong>{cost.label}</strong>
+                <small>
+                  {cost.category === 'disadvantage'
+                    ? `Crédito por escolha: ${cost.credit}`
+                    : `Custo por nível: ${cost.cost}`}
+                  {cost.minimum !== undefined || cost.maximum !== undefined
+                    ? ` · Limites: ${cost.minimum ?? 0}–${cost.maximum ?? 'sem máximo cadastrado'}` : ''}
+                  {cost.officialRule === false ? ' · personalizado/não oficial' : ''}
+                </small>
+              </span>
+              <input
+                type="number"
+                step="1"
+                min={cost.minimum ?? 0}
+                max={cost.maximum}
+                value={selected}
+                disabled={!visible}
+                aria-label={`Quantidade de ${cost.label}`}
+                onChange={(event) => {
+                  const amount = event.target.value === '' ? 0 : Number(event.target.value);
+                  onChange({
+                    ...Object.fromEntries(Object.entries(selections).filter((entry): entry is [string, number] =>
+                      typeof entry[1] === 'number'
+                    )),
+                    [cost.key]: amount
+                  });
+                }}
+              />
+            </label>
+          );
+        })}
+      </div>
+      {!totals.valid && <p className="form-error" role="alert">Ajuste os valores e requisitos para respeitar o orçamento antes de finalizar.</p>}
+    </section>
   );
 }
 
@@ -480,6 +619,7 @@ export function CharacterFormPage() {
   const [rulesets, setRulesets] = useState<RulesetVersion[]>([]);
   const [gameSystemId, setGameSystemId] = useState('');
   const [rulesetVersionId, setRulesetVersionId] = useState('');
+  const [legacyRulesLabel, setLegacyRulesLabel] = useState('');
   const [creationSchema, setCreationSchema] = useState<CharacterCreationSchema | null>(null);
   const [creationSchemaError, setCreationSchemaError] = useState('');
   const [creationSchemaLoading, setCreationSchemaLoading] = useState(false);
@@ -517,6 +657,9 @@ export function CharacterFormPage() {
           const engine = engineMetadata(attributes);
           setGameSystemId(typeof engine.gameSystemId === 'string' ? engine.gameSystemId : '');
           setRulesetVersionId(typeof engine.rulesetVersionId === 'string' ? engine.rulesetVersionId : '');
+          if (typeof engine.gameSystemSlug === 'string' && engine.gameSystemSlug !== 'sistema-proprio-rpg') {
+            setLegacyRulesLabel(`${engine.gameSystemSlug}${typeof engine.rulesetVersionKey === 'string' ? ` · ${engine.rulesetVersionKey}` : ''}`);
+          }
         }
       })
       .catch((reason: unknown) => {
@@ -538,6 +681,10 @@ export function CharacterFormPage() {
       .then(([systemsResult, campaignResult]) => {
         if (!active) return;
         setGameSystems(systemsResult.items);
+        if (!isCampaignCharacter && !editing) {
+          const ownSystem = systemsResult.items.find((system) => system.slug === 'sistema-proprio-rpg');
+          if (ownSystem) setGameSystemId(ownSystem.id);
+        }
         if (campaignResult) {
           setGameSystemId(campaignResult.campaign.gameSystemId);
           setRulesetVersionId(campaignResult.campaign.rulesetVersionId);
@@ -600,19 +747,6 @@ export function CharacterFormPage() {
     setForm((current) => ({ ...current, [field]: value }));
   }
 
-  function changeRulesetSystem(id: string) {
-    setGameSystemId(id);
-    setRulesetVersionId('');
-    setCreationSchema(null);
-    setCreationSchemaError('');
-    setCreationChoices({});
-    setCreationStepIndex(0);
-    setStats({});
-    setTrainedSkills([]);
-    setTrainedResistances([]);
-    setDetails('{}');
-  }
-
   function changeRulesetVersion(id: string) {
     setRulesetVersionId(id);
     setCreationSchema(null);
@@ -656,6 +790,9 @@ export function CharacterFormPage() {
             ?? 'A criação ainda não está disponível para esta versão.');
         }
         const choices = creationChoicesForSubmit(creationSchema, creationChoices);
+        if (creationSchema.pointBudget && !pointBudgetTotals(creationSchema.pointBudget, choices).valid) {
+          throw new Error('Ajuste o orçamento de pontos e seus requisitos antes de finalizar.');
+        }
         for (const [stepIndex, step] of creationSchema.steps.entries()) {
           const validationError = validateCreationStep(step.fields, choices);
           if (validationError) setCreationStepIndex(stepIndex);
@@ -758,8 +895,10 @@ export function CharacterFormPage() {
   const ruleOptions = selectedRuleset?.options ?? null;
   const creationAvailable = creationSchema?.availability.status === 'available';
   const activeCreationStep = creationSchema?.steps[creationStepIndex];
+  const pointBudgetValid = !creationSchema?.pointBudget
+    || pointBudgetTotals(creationSchema.pointBudget, creationChoices).valid;
   const missingNewModelRules = !isCampaignCharacter && !editing
-    && (!rulesetVersionId || creationSchemaLoading || !creationAvailable);
+    && (!rulesetVersionId || creationSchemaLoading || !creationAvailable || !pointBudgetValid);
 
   return (
     <section className="rpg-page">
@@ -788,25 +927,28 @@ export function CharacterFormPage() {
             </p>
           ) : (
             <>
-              <label htmlFor="character-game-system">Sistema de RPG</label>
-              <select id="character-game-system" value={gameSystemId} onChange={(event) => changeRulesetSystem(event.target.value)}>
-                <option value="">Selecione um sistema</option>
-                {gameSystems.map((system) => <option key={system.id} value={system.id}>{system.name}</option>)}
-              </select>
-              <label htmlFor="character-ruleset-version">Versão publicada</label>
-              <select
-                id="character-ruleset-version"
-                value={rulesetVersionId}
-                onChange={(event) => changeRulesetVersion(event.target.value)}
-                disabled={!gameSystemId || rulesLoading}
-              >
-                <option value="">Selecione uma versão</option>
-                {rulesets.map((ruleset) => (
-                  <option key={ruleset.id} value={ruleset.id}>
-                    {ruleset.versionKey}{ruleset.options ? '' : ' · ficha automática indisponível'}
-                  </option>
-                ))}
-              </select>
+              {legacyRulesLabel ? (
+                <p className="read-only-field">Sistema e versão legados preservados: {legacyRulesLabel}</p>
+              ) : (
+                <>
+                  <label htmlFor="character-game-system">Sistema de RPG</label>
+                  <p className="read-only-field">{gameSystems.find((system) => system.id === gameSystemId)?.name || 'Sistema Próprio — RPG'}</p>
+                  <label htmlFor="character-ruleset-version">Versão publicada</label>
+                  <select
+                    id="character-ruleset-version"
+                    value={rulesetVersionId}
+                    onChange={(event) => changeRulesetVersion(event.target.value)}
+                    disabled={!gameSystemId || rulesLoading}
+                  >
+                    <option value="">Selecione uma versão</option>
+                    {rulesets.map((ruleset) => (
+                      <option key={ruleset.id} value={ruleset.id}>
+                        {ruleset.versionKey}{ruleset.options ? '' : ' · ficha automática indisponível'}
+                      </option>
+                    ))}
+                  </select>
+                </>
+              )}
             </>
           )}
           {rulesLoading && <p className="form-hint" role="status">Carregando versões do ruleset...</p>}
@@ -842,6 +984,18 @@ export function CharacterFormPage() {
                     )}
                   </div>
                 </section>
+              )}
+              {creationSchema?.availability.status === 'available' && creationSchema.pointBudget && (
+                <CharacterPointBudgetSection
+                  budget={creationSchema.pointBudget}
+                  values={creationChoices}
+                  onChange={(pointBudget) => setCreationChoices((current) => ({ ...current, pointBudget }))}
+                />
+              )}
+              {creationSchema?.availability.status === 'available' && !creationSchema.pointBudget && (
+                <p className="notice" role="status">
+                  Este ruleset não fornece um orçamento de pontos verificado. A criação por pontos permanece indisponível; nenhum custo ou limite foi presumido.
+                </p>
               )}
               {rulesetVersionId && !creationSchemaLoading && !creationSchema && !creationSchemaError && (
                 <p className="notice" role="status">O esquema de criação não está disponível para esta versão.</p>
@@ -1114,6 +1268,7 @@ export function CampaignCharacterDetailPage() {
       </div>
       {character.notes && <article className="rpg-card lore-card"><h2>Descrição e observações</h2><p>{character.notes}</p></article>}
       <article className="rpg-card lore-card"><h2>Ficha</h2><CharacterRuleSheet attributes={character.attributes} /></article>
+      <CharacterInventoryPanel campaignId={campaignId} characterId={character.id} ownerId={character.ownerId} />
       {error && <p className="form-error" role="alert">{error}</p>}
       <div className="campaign-actions">
         <Link className="button button-secondary" to={`/campanhas/${campaignId}/personagens/${character.id}/editar`}>Editar ficha</Link>

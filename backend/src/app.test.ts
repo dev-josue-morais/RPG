@@ -35,6 +35,7 @@ import type {
   WorldPatch,
   WorldRecord
 } from './services/rpgService.js';
+import type { CampaignAiMessage, CampaignAiService } from './services/campaignAiService.js';
 
 const playerId = '00000000-0000-4000-8000-000000000001';
 const otherPlayerId = '00000000-0000-4000-8000-000000000002';
@@ -193,6 +194,7 @@ class FakeRpgService implements RpgService {
     const now = new Date().toISOString();
     const record: CampaignRecord = {
       id: crypto.randomUUID(),
+      ownerId,
       worldId: input.worldId,
       worldName: world.record.name,
       name: input.name,
@@ -270,6 +272,7 @@ const memberships = new Set<string>();
 const templates = new Map<string, { record: CharacterTemplateRecord; ownerId: string }>();
 const campaignCharacters = new Map<string, { record: CampaignCharacterRecord; ownerId: string }>();
 const gameRolls = new Map<string, GameRollRecord[]>();
+const aiMessages = new Map<string, CampaignAiMessage[]>();
 
 class FakeCharacterService implements CharacterService {
   constructor(private readonly userId: string) {}
@@ -416,7 +419,7 @@ class FakeCharacterService implements CharacterService {
       throw new ApiError(404, 'Campanha não encontrada ou sem acesso.');
     }
     const now = new Date().toISOString();
-    let fields: Omit<CampaignCharacterRecord, 'id' | 'campaignId' | 'templateId' | 'createdAt' | 'updatedAt'>;
+    let fields: Omit<CampaignCharacterRecord, 'id' | 'campaignId' | 'ownerId' | 'templateId' | 'createdAt' | 'updatedAt'>;
     let templateId: string | null = null;
     if ('templateId' in input) {
       const template = templates.get(input.templateId);
@@ -455,6 +458,7 @@ class FakeCharacterService implements CharacterService {
     const record: CampaignCharacterRecord = {
       id: crypto.randomUUID(),
       campaignId,
+      ownerId,
       templateId,
       ...fields,
       createdAt: now,
@@ -548,6 +552,44 @@ const app = createApp(async (token) => {
     }
   };
   return service;
+}, (token) => {
+  const userId = token === 'other-test-token' ? otherPlayerId : playerId;
+  const aiService: CampaignAiService = {
+    async listMessages(campaignId, pagination) {
+      if (!memberships.has(`${campaignId}:${userId}`)) {
+        throw new ApiError(404, 'Campanha não encontrada ou sem acesso.');
+      }
+      const records = aiMessages.get(campaignId) ?? [];
+      return {
+        items: records.slice(pagination.offset, pagination.offset + pagination.limit),
+        pagination: { ...pagination, total: records.length }
+      };
+    },
+    async sendMessage(campaignId, actorId, characterId, content) {
+      if (!memberships.has(`${campaignId}:${userId}`)) {
+        throw new ApiError(404, 'Campanha não encontrada ou sem acesso.');
+      }
+      const character = [...campaignCharacters.values()].find((entry) =>
+        entry.record.id === characterId
+        && entry.record.campaignId === campaignId
+        && entry.ownerId === actorId
+      );
+      if (!character) throw new ApiError(404, 'Personagem não encontrado nesta campanha ou sem acesso.');
+      if (content === 'falha-provador') throw new ApiError(502, 'Falha no provedor de IA.');
+      const now = new Date().toISOString();
+      const reply: CampaignAiMessage = {
+        id: crypto.randomUUID(),
+        campaignId,
+        characterId,
+        authorType: 'assistant',
+        content: `Narrativa de teste para: ${content}`,
+        createdAt: now
+      };
+      aiMessages.set(campaignId, [...(aiMessages.get(campaignId) ?? []), reply]);
+      return reply;
+    }
+  };
+  return aiService;
 });
 
 async function createTestCampaign() {
@@ -575,6 +617,7 @@ describe('API v1', () => {
     templates.clear();
     campaignCharacters.clear();
     gameRolls.clear();
+    aiMessages.clear();
   });
 
   it('responde ao health check sem autenticação', async () => {
@@ -1119,5 +1162,91 @@ describe('API v1', () => {
       .get(`/api/v1/campaigns/${otherCampaign.body.campaign.id}/rolls`)
       .set({ Authorization: 'Bearer other-test-token' });
     assert.equal(inaccessible.status, 404);
+  });
+
+  it('protege e recupera mensagens do Mestre IA dentro da campanha', async () => {
+    const campaignResponse = await createTestCampaign();
+    const campaignId = campaignResponse.body.campaign.id as string;
+
+    const unauthenticated = await request(app)
+      .get(`/api/v1/campaigns/${campaignId}/ai/messages`);
+    assert.equal(unauthenticated.status, 401);
+
+    const outsider = await request(app)
+      .get(`/api/v1/campaigns/${campaignId}/ai/messages`)
+      .set('Authorization', 'Bearer other-test-token');
+    assert.equal(outsider.status, 404);
+
+    const characterResponse = await request(app)
+      .post(`/api/v1/campaigns/${campaignId}/characters`)
+      .set('Authorization', 'Bearer valid-test-token')
+      .send({
+        name: 'Aline',
+        race: 'Humana',
+        characterClass: 'Guardiã',
+        level: 3,
+        attributes: {},
+        currentHp: 20,
+        maximumHp: 20,
+        defense: 14,
+        experience: 900,
+        notes: null,
+        status: 'active'
+      });
+    assert.equal(characterResponse.status, 201);
+    const characterId = characterResponse.body.character.id as string;
+
+    const sent = await request(app)
+      .post(`/api/v1/campaigns/${campaignId}/ai/messages`)
+      .set('Authorization', 'Bearer valid-test-token')
+      .send({ characterId, content: 'Examinamos a porta.' });
+    assert.equal(sent.status, 201);
+    assert.equal(sent.body.message.authorType, 'assistant');
+
+    const history = await request(app)
+      .get(`/api/v1/campaigns/${campaignId}/ai/messages`)
+      .set('Authorization', 'Bearer valid-test-token');
+    assert.equal(history.status, 200);
+    assert.equal(history.body.items.length, 1);
+
+    const crossCharacter = await request(app)
+      .post(`/api/v1/campaigns/${campaignId}/ai/messages`)
+      .set('Authorization', 'Bearer valid-test-token')
+      .send({ characterId: '00000000-0000-4000-8000-000000000099', content: 'Teste cruzado.' });
+    assert.equal(crossCharacter.status, 404);
+  });
+
+  it('valida mensagens e informa falha do provedor de IA', async () => {
+    const campaignResponse = await createTestCampaign();
+    const campaignId = campaignResponse.body.campaign.id as string;
+    const characterResponse = await request(app)
+      .post(`/api/v1/campaigns/${campaignId}/characters`)
+      .set('Authorization', 'Bearer valid-test-token')
+      .send({
+        name: 'Breno',
+        race: null,
+        characterClass: null,
+        level: 1,
+        attributes: {},
+        currentHp: null,
+        maximumHp: null,
+        defense: null,
+        experience: null,
+        notes: null,
+        status: 'active'
+      });
+    const characterId = characterResponse.body.character.id as string;
+
+    const malformed = await request(app)
+      .post(`/api/v1/campaigns/${campaignId}/ai/messages`)
+      .set('Authorization', 'Bearer valid-test-token')
+      .send({ characterId, content: '   ' });
+    assert.equal(malformed.status, 400);
+
+    const providerFailure = await request(app)
+      .post(`/api/v1/campaigns/${campaignId}/ai/messages`)
+      .set('Authorization', 'Bearer valid-test-token')
+      .send({ characterId, content: 'falha-provador' });
+    assert.equal(providerFailure.status, 502);
   });
 });

@@ -39,6 +39,7 @@ export type Difficulty = 'easy' | 'normal' | 'hard' | 'deadly';
 
 export interface Campaign {
   id: string;
+  ownerId: string;
   worldId: string;
   worldName: string | null;
   name: string;
@@ -86,6 +87,78 @@ export interface RulesetVersion {
   versionKey: string;
   adapterId: string | null;
   options: CheckAvailability['options'];
+}
+
+export interface OwnRpgRequirement {
+  kind: 'attribute' | 'skill' | 'advantage' | 'disadvantage';
+  key: string;
+  minimum: number;
+}
+
+export interface OwnRpgEffect {
+  type: 'check_modifier';
+  target: 'attribute' | 'skill';
+  key: string;
+  value: number;
+}
+
+export interface OwnRpgAttribute {
+  key: string;
+  label: string;
+  description: string;
+  minimum: number;
+  maximum: number;
+  costPerRank: number;
+  enabled: boolean;
+}
+
+export interface OwnRpgSkill {
+  key: string;
+  label: string;
+  description: string;
+  category: string;
+  attributeKey: string;
+  maximumRank: number;
+  costPerRank: number;
+  enabled: boolean;
+  requirements: OwnRpgRequirement[];
+  incompatibleWith: OwnRpgRequirement[];
+  effects: OwnRpgEffect[];
+}
+
+export interface OwnRpgFeature {
+  key: string;
+  label: string;
+  description: string;
+  cost: number;
+  credit: number;
+  maximumRank: number;
+  enabled: boolean;
+  requirements: OwnRpgRequirement[];
+  incompatibleWith: OwnRpgRequirement[];
+  effects: OwnRpgEffect[];
+}
+
+export interface OwnRpgRules {
+  version: 1;
+  startingPoints: number;
+  maximumDisadvantageCredits: number;
+  maximumAttributePoints: number;
+  maximumSkillPoints: number;
+  maximumAdvantages: number;
+  maximumDisadvantages: number;
+  attributes: OwnRpgAttribute[];
+  skills: OwnRpgSkill[];
+  advantages: OwnRpgFeature[];
+  disadvantages: OwnRpgFeature[];
+}
+
+export interface CampaignRuleVersion {
+  id: string;
+  campaignId: string;
+  version: number;
+  rules: OwnRpgRules;
+  createdAt: string;
 }
 
 export interface CharacterFields {
@@ -155,6 +228,31 @@ export interface CharacterCreationSchema {
     reason?: string;
   };
   steps: CharacterCreationStep[];
+  pointBudget?: CharacterPointBudget;
+}
+
+export interface CharacterPointCost {
+  key: string;
+  label: string;
+  cost: number;
+  credit?: number;
+  minimum?: number;
+  maximum?: number;
+  category: 'attribute' | 'skill' | 'advantage' | 'disadvantage' | 'other';
+  dependsOn?: CharacterCreationDependency[];
+  effects?: Record<string, unknown>;
+  officialRule?: boolean;
+}
+
+export interface CharacterPointBudget {
+  mode: 'point-buy';
+  initialPoints: number;
+  minimumRemaining: number;
+  maximumRemaining?: number;
+  costs: CharacterPointCost[];
+  official: boolean;
+  sourceStatus: 'verified' | 'unverified' | 'custom';
+  sourceNote?: string;
 }
 
 export interface CharacterTemplate extends CharacterFields {
@@ -182,6 +280,7 @@ export type CampaignCharacterStatus = 'active' | 'inactive' | 'retired';
 export interface CampaignCharacter {
   id: string;
   campaignId: string;
+  ownerId: string;
   templateId: string | null;
   name: string;
   race: string | null;
@@ -226,6 +325,78 @@ export interface GameRoll {
   total: number;
   difficulty: number | null;
   outcome: 'success' | 'failure' | null;
+  metadata: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface CampaignAiMessage {
+  id: string;
+  campaignId: string;
+  characterId: string | null;
+  authorType: 'player' | 'assistant';
+  content: string;
+  createdAt: string;
+}
+
+export interface CampaignAiPage {
+  items: CampaignAiMessage[];
+  pagination: { limit: number; offset: number; total: number };
+}
+
+export type InventoryLocation = 'equipped' | 'carried' | 'stored';
+export type InventoryEquipmentType = 'none' | 'weapon' | 'armor' | 'tool' | 'backpack' | 'consumable' | 'currency' | 'survival' | 'special';
+
+export interface InventoryCatalogItem {
+  id: string;
+  campaignId: string;
+  rulesetVersionId: string;
+  compendiumEntryId: string | null;
+  name: string;
+  description: string | null;
+  category: string;
+  equipmentType: InventoryEquipmentType;
+  consumable: boolean;
+  weight: number | null;
+  value: number | null;
+  maxInitialQuantity: number | null;
+  isAuthorized: boolean;
+  createdAt: string;
+}
+
+export interface InventoryItem {
+  id: string;
+  campaignId: string;
+  characterId: string;
+  catalogItemId: string | null;
+  name: string;
+  description: string | null;
+  category: string;
+  equipmentType: InventoryEquipmentType;
+  consumable: boolean;
+  weight: number | null;
+  value: number | null;
+  quantity: number;
+  location: InventoryLocation;
+  state: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type InventoryEventType =
+  | 'item_adquirido' | 'item_consumido' | 'item_descartado' | 'item_equipado'
+  | 'item_desequipado' | 'quantidade_alterada' | 'item_transferido' | 'item_guardado';
+
+export interface InventoryEvent {
+  id: string;
+  campaignId: string;
+  characterId: string;
+  itemId: string | null;
+  catalogItemId: string | null;
+  eventType: InventoryEventType;
+  quantity: number;
+  fromLocation: string | null;
+  toLocation: string | null;
+  origin: string;
   metadata: Record<string, unknown>;
   createdAt: string;
 }
@@ -407,6 +578,43 @@ export const rpgApi = {
       { method: 'POST', body: input }
     );
   },
+  getCampaignRules(accessToken: string, campaignId: string) {
+    return request<{ version: CampaignRuleVersion }>(
+      `/campaigns/${encodeURIComponent(campaignId)}/rules`,
+      accessToken
+    );
+  },
+  createCampaignRuleVersion(accessToken: string, campaignId: string, rules: OwnRpgRules) {
+    return request<{ version: CampaignRuleVersion }>(
+      `/campaigns/${encodeURIComponent(campaignId)}/rules`,
+      accessToken,
+      { method: 'PUT', body: { rules } }
+    );
+  },
+  createCampaignCharacterFromRules(
+    accessToken: string,
+    campaignId: string,
+    input: {
+      name: string;
+      description: string | null;
+      appearance: string | null;
+      background: string | null;
+      rulesVersionId: string;
+      choices: {
+        attributes: Record<string, number>;
+        skills: Record<string, number>;
+        advantages: Record<string, number>;
+        disadvantages: Record<string, number>;
+        equipment: Array<{ catalogItemId: string; quantity: number }>;
+      };
+    }
+  ) {
+    return request<{ character: CampaignCharacter }>(
+      `/campaigns/${encodeURIComponent(campaignId)}/characters/from-rules`,
+      accessToken,
+      { method: 'POST', body: input }
+    );
+  },
   updateCampaignCharacter(
     accessToken: string,
     campaignId: string,
@@ -461,6 +669,67 @@ export const rpgApi = {
     return request<Page<GameRoll>>(
       `/campaigns/${encodeURIComponent(campaignId)}/rolls?${query}`,
       accessToken
+    );
+  },
+  listCampaignAiMessages(accessToken: string, campaignId: string, pagination: { limit: number; offset: number }) {
+    const query = new URLSearchParams({ limit: String(pagination.limit), offset: String(pagination.offset) });
+    return request<CampaignAiPage>(
+      `/campaigns/${encodeURIComponent(campaignId)}/ai/messages?${query}`,
+      accessToken
+    );
+  },
+  sendCampaignAiMessage(accessToken: string, campaignId: string, characterId: string, content: string) {
+    return request<{ message: CampaignAiMessage }>(
+      `/campaigns/${encodeURIComponent(campaignId)}/ai/messages`,
+      accessToken,
+      { method: 'POST', body: { characterId, content } }
+    );
+  },
+  listInventoryCatalog(accessToken: string, campaignId: string) {
+    return request<{ items: InventoryCatalogItem[] }>(
+      `/campaigns/${encodeURIComponent(campaignId)}/inventory/catalog`,
+      accessToken
+    );
+  },
+  configureInventoryCatalog(accessToken: string, campaignId: string, input: Omit<InventoryCatalogItem, 'id'|'campaignId'|'createdAt'>) {
+    return request<{ item: InventoryCatalogItem }>(
+      `/campaigns/${encodeURIComponent(campaignId)}/inventory/catalog`,
+      accessToken,
+      { method: 'POST', body: input }
+    );
+  },
+  listCharacterInventory(accessToken: string, campaignId: string, characterId: string) {
+    return request<{ items: InventoryItem[] }>(
+      `/campaigns/${encodeURIComponent(campaignId)}/characters/${encodeURIComponent(characterId)}/inventory`,
+      accessToken
+    );
+  },
+  listCharacterInventoryEvents(accessToken: string, campaignId: string, characterId: string) {
+    return request<{ items: InventoryEvent[] }>(
+      `/campaigns/${encodeURIComponent(campaignId)}/characters/${encodeURIComponent(characterId)}/inventory/events`,
+      accessToken
+    );
+  },
+  acquireInventoryItem(accessToken: string, campaignId: string, characterId: string, input: {
+    catalogItemId: string;
+    quantity: number;
+    idempotencyKey?: string;
+  }) {
+    return request<{ item: InventoryItem }>(
+      `/campaigns/${encodeURIComponent(campaignId)}/characters/${encodeURIComponent(characterId)}/inventory/acquire`,
+      accessToken,
+      { method: 'POST', body: input }
+    );
+  },
+  mutateInventoryItem(accessToken: string, campaignId: string, characterId: string, itemId: string, input: {
+    action: 'consume'|'equip'|'unequip'|'store'|'discard';
+    quantity?: number;
+    idempotencyKey?: string;
+  }) {
+    return request<{ item: InventoryItem }>(
+      `/campaigns/${encodeURIComponent(campaignId)}/characters/${encodeURIComponent(characterId)}/inventory/${encodeURIComponent(itemId)}/actions`,
+      accessToken,
+      { method: 'POST', body: input }
     );
   }
 };

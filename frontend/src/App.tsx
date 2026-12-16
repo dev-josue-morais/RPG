@@ -17,6 +17,7 @@ import {
   CharacterFormPage,
   CharactersPage
 } from './pages/CharactersPage';
+import { CampaignCharacterCreationRoute } from './pages/CampaignCharacterCreationPage';
 
 function AppRoutes() {
   const { loading, sessionError } = useAuth();
@@ -44,7 +45,7 @@ function AppRoutes() {
             <Route path="/campanhas" element={<CampaignsPage />} />
             <Route path="/campanhas/:campaignId" element={<CampaignDetailPage />} />
             <Route path="/campanhas/:campaignId/editar" element={<CampaignFormPage />} />
-            <Route path="/campanhas/:campaignId/personagens/novo" element={<CharacterFormPage />} />
+            <Route path="/campanhas/:campaignId/personagens/novo" element={<CampaignCharacterCreationRoute />} />
             <Route path="/campanhas/:campaignId/personagens/:campaignCharacterId" element={<CampaignCharacterDetailPage />} />
             <Route path="/campanhas/:campaignId/personagens/:campaignCharacterId/editar" element={<CharacterFormPage />} />
             <Route path="/personagens" element={<CharactersPage />} />
