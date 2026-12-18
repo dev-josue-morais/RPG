@@ -255,6 +255,7 @@ function CharacterRuleSheet({ attributes }: { attributes: Record<string, unknown
   const advantages = isRecord(engine.advantages) ? engine.advantages : {};
   const disadvantages = isRecord(engine.disadvantages) ? engine.disadvantages : {};
   const profile = isRecord(engine.characterProfile) ? engine.characterProfile : {};
+  const points = isRecord(engine.points) ? engine.points : {};
   return (
     <>
       {typeof engine.gameSystemSlug === 'string' && (
@@ -267,6 +268,7 @@ function CharacterRuleSheet({ attributes }: { attributes: Record<string, unknown
       </div>
       {draft.trainedSkills.length > 0 && <p><strong>Perícias treinadas:</strong> {draft.trainedSkills.join(', ')}</p>}
       {draft.trainedResistances.length > 0 && <p><strong>Resistências treinadas:</strong> {draft.trainedResistances.join(', ')}</p>}
+      {typeof points.remaining === 'number' && <p><strong>Saldo de pontos:</strong> {points.remaining}</p>}
       {Object.entries(skills).some(([, rank]) => typeof rank === 'number' && rank > 0) && (
         <p><strong>Perícias:</strong> {Object.entries(skills)
           .filter(([, rank]) => typeof rank === 'number' && rank > 0)

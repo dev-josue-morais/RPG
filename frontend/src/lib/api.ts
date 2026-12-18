@@ -584,6 +584,12 @@ export const rpgApi = {
       accessToken
     );
   },
+  getCampaignRuleVersion(accessToken: string, campaignId: string, versionId: string) {
+    return request<{ version: CampaignRuleVersion }>(
+      `/campaigns/${encodeURIComponent(campaignId)}/rules/${encodeURIComponent(versionId)}`,
+      accessToken
+    );
+  },
   createCampaignRuleVersion(accessToken: string, campaignId: string, rules: OwnRpgRules) {
     return request<{ version: CampaignRuleVersion }>(
       `/campaigns/${encodeURIComponent(campaignId)}/rules`,

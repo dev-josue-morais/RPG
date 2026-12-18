@@ -5,7 +5,12 @@ import {
   validateCharacterCreationSchema,
 } from '../engine/characters/creationSchema.js';
 import { resolveRulesAdapter } from '../engine/rules/adapterRegistry.js';
-import { ownRpgSystemSlug, validateOwnRpgRules } from '../engine/rules/ownRpgRules.js';
+import {
+  calculateOwnRpgBudget,
+  ownRpgSystemSlug,
+  validateOwnRpgChoices,
+  validateOwnRpgRules
+} from '../engine/rules/ownRpgRules.js';
 import { OwnRpgAdapter } from '../engine/rules/ownRpgAdapter.js';
 import {
   RulesValidationError,
@@ -385,7 +390,8 @@ export function createCharacterService(client: SupabaseClient): CharacterService
   async function validateCampaignSheet(
     campaignId: string,
     attributes: Record<string, unknown>,
-    level: number | null
+    level: number | null,
+    pinnedRuleVersionId?: string
   ) {
     const { campaign, adapter: publishedAdapter, context } = await campaignAdapter(campaignId);
     let adapter = publishedAdapter;
@@ -394,13 +400,18 @@ export function createCharacterService(client: SupabaseClient): CharacterService
       throw new ApiError(422, 'O ruleset da campanha não possui um adaptador de ficha publicado.');
     }
     let campaignRuleVersionId: string | null = null;
+    let points: ReturnType<typeof calculateOwnRpgBudget> | null = null;
     if (context?.system.slug === ownRpgSystemSlug) {
       const currentEngine = isRecord(attributes.engine) ? attributes.engine : {};
       let versionQuery = client.from('campaign_rule_versions')
         .select('id,rules')
         .eq('campaign_id', campaignId);
-      versionQuery = typeof currentEngine.campaignRuleVersionId === 'string'
-        ? versionQuery.eq('id', currentEngine.campaignRuleVersionId)
+      const selectedRuleVersionId = pinnedRuleVersionId
+        ?? (typeof currentEngine.campaignRuleVersionId === 'string'
+          ? currentEngine.campaignRuleVersionId
+          : undefined);
+      versionQuery = selectedRuleVersionId
+        ? versionQuery.eq('id', selectedRuleVersionId)
         : versionQuery.order('version', { ascending: false }).limit(1);
       const { data: ruleVersion, error } = await versionQuery.maybeSingle();
       if (error) throwDatabaseError(error, 'load campaign rules for character sheet');
@@ -416,6 +427,18 @@ export function createCharacterService(client: SupabaseClient): CharacterService
         ...context.ruleset.system_data,
         campaignRules: rules
       });
+      try {
+        const choices = validateOwnRpgChoices(rules, {
+          attributes: currentEngine.stats,
+          skills: currentEngine.skills,
+          advantages: currentEngine.advantages,
+          disadvantages: currentEngine.disadvantages
+        });
+        points = calculateOwnRpgBudget(rules, choices);
+      } catch (validationError) {
+        if (validationError instanceof RulesValidationError) throw new ApiError(422, validationError.message);
+        throw validationError;
+      }
       campaignRuleVersionId = ruleVersion.id;
     }
     try {
@@ -446,7 +469,8 @@ export function createCharacterService(client: SupabaseClient): CharacterService
         gameSystemSlug: systemResult.data.slug,
         rulesetVersionId: campaign.ruleset_version_id,
         rulesetVersionKey: versionResult.data.version_key,
-        ...(campaignRuleVersionId ? { campaignRuleVersionId } : {})
+        ...(campaignRuleVersionId ? { campaignRuleVersionId } : {}),
+        ...(points ? { points } : {})
       }
     };
   }
@@ -740,21 +764,42 @@ export function createCharacterService(client: SupabaseClient): CharacterService
 
     async updateCampaignCharacter(campaignId, characterId, input) {
       if (!await ensureCampaignMember(campaignId)) return null;
-      let attributes = input.attributes;
-      if (input.attributes !== undefined || input.level !== undefined) {
-        const { data: current, error: currentError } = await client.from('campaign_characters')
-          .select('attributes,level')
-          .eq('campaign_id', campaignId)
-          .eq('id', characterId)
-          .maybeSingle();
-        if (currentError) throwDatabaseError(currentError, 'load campaign character before update');
-        if (!current) return null;
-        const currentAttributes = current.attributes as Record<string, unknown>;
-        const effectiveAttributes = input.attributes ?? currentAttributes;
-        const effectiveLevel = input.level !== undefined ? input.level : current.level;
+      const { data: current, error: currentError } = await client.from('campaign_characters')
+        .select('attributes,level')
+        .eq('campaign_id', campaignId)
+        .eq('id', characterId)
+        .maybeSingle();
+      if (currentError) throwDatabaseError(currentError, 'load campaign character before update');
+      if (!current) return null;
+      const currentAttributes = current.attributes as Record<string, unknown>;
+      const effectiveAttributes = input.attributes ?? currentAttributes;
+      const effectiveLevel = input.level !== undefined ? input.level : current.level;
+      const currentEngine = isRecord(currentAttributes.engine) ? currentAttributes.engine : {};
+      const currentRuleVersionId = typeof currentEngine.campaignRuleVersionId === 'string'
+        ? currentEngine.campaignRuleVersionId
+        : undefined;
+      const isOwnRpgSheet = currentEngine.profile === 'own-rpg-v1'
+        || input.attributes !== undefined
+        || input.level !== undefined;
+      let attributes: Record<string, unknown> | undefined;
+      if (isOwnRpgSheet) {
+        const requestedEngine = isRecord(effectiveAttributes.engine) ? effectiveAttributes.engine : {};
+        const {
+          campaignRuleVersionId: _untrustedRuleVersionId,
+          ...otherEngineData
+        } = requestedEngine;
+        const pinnedAttributes = currentRuleVersionId
+          ? {
+            ...effectiveAttributes,
+            engine: { ...otherEngineData, campaignRuleVersionId: currentRuleVersionId }
+          }
+          : effectiveAttributes.engine === undefined
+            ? effectiveAttributes
+            : { ...effectiveAttributes, engine: otherEngineData };
         attributes = sameJson(effectiveAttributes, currentAttributes) && effectiveLevel === current.level
+          && currentEngine.profile !== 'own-rpg-v1'
           ? currentAttributes
-          : await validateCampaignSheet(campaignId, effectiveAttributes, effectiveLevel);
+          : await validateCampaignSheet(campaignId, pinnedAttributes, effectiveLevel, currentRuleVersionId);
       }
       const values = {
         ...(input.name !== undefined ? { name: input.name } : {}),

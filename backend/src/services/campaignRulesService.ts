@@ -31,6 +31,7 @@ export interface CampaignRuleCharacterInput {
 
 export interface CampaignRulesService {
   getCurrent(campaignId: string): Promise<CampaignRuleVersion>;
+  getVersion(campaignId: string, versionId: string): Promise<CampaignRuleVersion>;
   createVersion(campaignId: string, ownerId: string, rules: unknown): Promise<CampaignRuleVersion>;
   createCharacter(campaignId: string, ownerId: string, input: CampaignRuleCharacterInput): Promise<Record<string, unknown>>;
 }
@@ -122,11 +123,25 @@ export function createCampaignRulesService(client: SupabaseClient, writer: Supab
     return toVersion(data as RuleVersionRow);
   }
 
+  async function getVersion(campaignId: string, versionId: string) {
+    await getCampaign(campaignId);
+    const { data, error } = await client.from('campaign_rule_versions')
+      .select('id,campaign_id,version,rules,created_at')
+      .eq('campaign_id', campaignId)
+      .eq('id', versionId)
+      .maybeSingle();
+    if (error) throwDatabaseError(error, 'load campaign rule version');
+    if (!data) throw new ApiError(404, 'Versão de regras não encontrada nesta campanha.');
+    return toVersion(data as RuleVersionRow);
+  }
+
   return {
     async getCurrent(campaignId) {
       await getCampaign(campaignId);
       return latestVersion(campaignId);
     },
+
+    getVersion,
 
     async createVersion(campaignId, ownerId, input) {
       const campaign = await getCampaign(campaignId);

@@ -50,6 +50,13 @@ export function createCampaignRulesRouter(
     const version = await getService(request).getCurrent(uuid.parse(request.params.campaignId));
     response.json({ version });
   }));
+  router.get('/campaigns/:campaignId/rules/:versionId', requireAuth, asyncRoute(async (request, response) => {
+    const version = await getService(request).getVersion(
+      uuid.parse(request.params.campaignId),
+      uuid.parse(request.params.versionId)
+    );
+    response.json({ version });
+  }));
   router.put('/campaigns/:campaignId/rules', requireAuth, asyncRoute(async (request, response) => {
     const input = z.object({ rules: rulesSchema }).strict().parse(request.body);
     const version = await getService(request).createVersion(

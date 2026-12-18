@@ -102,6 +102,19 @@ function validInput(rulesVersionId = campaignRuleVersionId) {
 }
 
 describe('campaign own-rules character creation service', () => {
+  it('loads the requested immutable campaign rules version', async () => {
+    const fixture = createServiceFixture();
+    const version = await fixture.service.getVersion(campaignId, campaignRuleVersionId);
+
+    assert.equal(version.id, campaignRuleVersionId);
+    assert.equal(version.version, 1);
+    assert.deepEqual(version.rules, defaultOwnRpgRules);
+    await assert.rejects(
+      fixture.service.getVersion(campaignId, '30000000-0000-4000-8000-000000000099'),
+      (error: unknown) => error instanceof ApiError && error.statusCode === 404
+    );
+  });
+
   it('uses the campaign snapshot and calculates the saved budget on the server', async () => {
     const fixture = createServiceFixture();
     const character = await fixture.service.createCharacter(campaignId, ownerId, validInput());

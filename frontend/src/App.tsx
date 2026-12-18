@@ -47,7 +47,7 @@ function AppRoutes() {
             <Route path="/campanhas/:campaignId/editar" element={<CampaignFormPage />} />
             <Route path="/campanhas/:campaignId/personagens/novo" element={<CampaignCharacterCreationRoute />} />
             <Route path="/campanhas/:campaignId/personagens/:campaignCharacterId" element={<CampaignCharacterDetailPage />} />
-            <Route path="/campanhas/:campaignId/personagens/:campaignCharacterId/editar" element={<CharacterFormPage />} />
+            <Route path="/campanhas/:campaignId/personagens/:campaignCharacterId/editar" element={<CampaignCharacterCreationRoute />} />
             <Route path="/personagens" element={<CharactersPage />} />
             <Route path="/personagens/novo" element={<CharacterFormPage />} />
             <Route path="/personagens/:characterId" element={<CharacterDetailPage />} />
