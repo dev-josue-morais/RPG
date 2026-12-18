@@ -222,19 +222,28 @@ export function validateOwnRpgRules(value: unknown): OwnRpgRules {
       throw new RulesValidationError(`Configuração inválida para a perícia "${skill.label}".`);
     }
   }
-  for (const feature of [...rules.advantages, ...rules.disadvantages]) {
-    if (!isIntegerInRange(feature.maximumRank, 0, 100)
-      || !isIntegerInRange(feature.cost, 0, 1000)
-      || !isIntegerInRange(feature.credit, 0, 1000)
-      || !Array.isArray(feature.effects) || feature.effects.length === 0
-      || !Array.isArray(feature.requirements) || !Array.isArray(feature.incompatibleWith)
-      || feature.requirements.length > 20 || feature.incompatibleWith.length > 20) {
-      throw new RulesValidationError(`Configuração incompleta para "${feature.label}".`);
+  for (const [kind, features] of [
+    ['advantage', rules.advantages],
+    ['disadvantage', rules.disadvantages]
+  ] as const) {
+    for (const feature of features) {
+      if (!isIntegerInRange(feature.maximumRank, 0, 100)
+        || !isIntegerInRange(feature.cost, 0, 1000)
+        || !isIntegerInRange(feature.credit, 0, 1000)
+        || !Array.isArray(feature.effects) || feature.effects.length === 0
+        || !Array.isArray(feature.requirements) || !Array.isArray(feature.incompatibleWith)
+        || feature.requirements.length > 20 || feature.incompatibleWith.length > 20) {
+        throw new RulesValidationError(`Configuração incompleta para "${feature.label}".`);
+      }
+      if (kind === 'advantage' && feature.credit !== 0
+        || kind === 'disadvantage' && feature.cost !== 0) {
+        throw new RulesValidationError(`Custo ou crédito incompatível para "${feature.label}".`);
+      }
+      for (const requirement of [...feature.requirements, ...feature.incompatibleWith]) {
+        validateRequirement(requirement, rules, feature.label);
+      }
+      for (const mechanicalEffect of feature.effects) validateEffect(mechanicalEffect, rules, feature.label);
     }
-    for (const requirement of [...feature.requirements, ...feature.incompatibleWith]) {
-      validateRequirement(requirement, rules, feature.label);
-    }
-    for (const mechanicalEffect of feature.effects) validateEffect(mechanicalEffect, rules, feature.label);
   }
   for (const skill of rules.skills) {
     if (!Array.isArray(skill.requirements) || !Array.isArray(skill.incompatibleWith) || !Array.isArray(skill.effects)) {
@@ -315,7 +324,8 @@ export function validateOwnRpgChoices(rulesInput: unknown, value: unknown): OwnR
   }
   for (const attribute of rules.attributes) {
     const rank = choices.attributes[attribute.key] ?? 0;
-    if (!attribute.enabled && rank > 0 || !isIntegerInRange(rank, attribute.minimum, attribute.maximum)) {
+    if (!attribute.enabled) continue;
+    if (!isIntegerInRange(rank, attribute.minimum, attribute.maximum)) {
       throw new RulesValidationError(`O valor do atributo "${attribute.label}" está fora dos limites.`);
     }
   }

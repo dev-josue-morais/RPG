@@ -214,6 +214,93 @@ describe('Sistema Próprio — RPG', () => {
     }), /créditos/);
   });
 
+  it('rejeita orçamento negativo, escolhas fora dos limites e valores de orçamento enviados pelo cliente', () => {
+    const emptyChoices = {
+      attributes: {}, skills: {}, advantages: {}, disadvantages: {}
+    };
+    const noBudget = structuredClone(defaultOwnRpgRules);
+    noBudget.startingPoints = 0;
+    noBudget.maximumAttributePoints = 100;
+    assert.throws(() => validateOwnRpgChoices(noBudget, {
+      ...emptyChoices, attributes: { strength: 1 }
+    }), /orçamento/);
+
+    assert.throws(() => validateOwnRpgChoices(defaultOwnRpgRules, {
+      ...emptyChoices, attributes: { strength: 6 }
+    }), /atributo/);
+
+    const positiveMinimum = structuredClone(defaultOwnRpgRules);
+    positiveMinimum.attributes[0].minimum = 1;
+    assert.throws(() => validateOwnRpgChoices(positiveMinimum, {
+      ...emptyChoices, attributes: { strength: 0 }
+    }), /atributo/);
+
+    assert.throws(() => validateOwnRpgChoices(defaultOwnRpgRules, {
+      ...emptyChoices, skills: { athletics: 4 }
+    }), /perícia/);
+
+    const disabledAdvantage = structuredClone(defaultOwnRpgRules);
+    disabledAdvantage.advantages[0].enabled = false;
+    assert.throws(() => validateOwnRpgChoices(disabledAdvantage, {
+      ...emptyChoices, advantages: { quick_reflexes: 1 }
+    }), /desabilitada/);
+
+    const disabledDisadvantage = structuredClone(defaultOwnRpgRules);
+    disabledDisadvantage.disadvantages[0].enabled = false;
+    assert.throws(() => validateOwnRpgChoices(disabledDisadvantage, {
+      ...emptyChoices, disadvantages: { frail: 1 }
+    }), /desabilitada/);
+
+    for (const forged of [
+      { ...emptyChoices, pointsSpent: 0 },
+      { ...emptyChoices, remainingPoints: 999 },
+      { ...emptyChoices, clientCosts: { strength: 0 } }
+    ]) {
+      assert.throws(() => validateOwnRpgChoices(defaultOwnRpgRules, forged), /escolha/);
+    }
+  });
+
+  it('permite desabilitar atributos com mínimo positivo e rejeita custos ou créditos ignorados', () => {
+    const disabledAttribute = structuredClone(defaultOwnRpgRules);
+    disabledAttribute.attributes[0].enabled = false;
+    disabledAttribute.attributes[0].minimum = 2;
+    assert.doesNotThrow(() => validateOwnRpgChoices(disabledAttribute, {
+      attributes: {}, skills: {}, advantages: {}, disadvantages: {}
+    }));
+
+    const advantageCredit = structuredClone(defaultOwnRpgRules);
+    advantageCredit.advantages[0].credit = 1;
+    assert.throws(() => validateOwnRpgChoices(advantageCredit, {
+      attributes: {}, skills: {}, advantages: {}, disadvantages: {}
+    }), /Custo ou crédito incompatível/);
+
+    const disadvantageCost = structuredClone(defaultOwnRpgRules);
+    disadvantageCost.disadvantages[0].cost = 1;
+    assert.throws(() => validateOwnRpgChoices(disadvantageCost, {
+      attributes: {}, skills: {}, advantages: {}, disadvantages: {}
+    }), /Custo ou crédito incompatível/);
+  });
+
+  it('aplica limites de gastos e quantidades de cada categoria', () => {
+    const skillLimit = structuredClone(defaultOwnRpgRules);
+    skillLimit.maximumSkillPoints = 1;
+    assert.throws(() => validateOwnRpgChoices(skillLimit, {
+      attributes: {}, skills: { athletics: 2 }, advantages: {}, disadvantages: {}
+    }), /categoria/);
+
+    const advantageLimit = structuredClone(defaultOwnRpgRules);
+    advantageLimit.maximumAdvantages = 0;
+    assert.throws(() => validateOwnRpgChoices(advantageLimit, {
+      attributes: {}, skills: {}, advantages: { quick_reflexes: 1 }, disadvantages: {}
+    }), /categoria/);
+
+    const disadvantageLimit = structuredClone(defaultOwnRpgRules);
+    disadvantageLimit.maximumDisadvantages = 0;
+    assert.throws(() => validateOwnRpgChoices(disadvantageLimit, {
+      attributes: {}, skills: {}, advantages: {}, disadvantages: { frail: 1 }
+    }), /categoria/);
+  });
+
   it('aplica requisitos, incompatibilidades e modificadores estruturados nos testes', () => {
     const rules = structuredClone(defaultOwnRpgRules);
     rules.skills[0].requirements = [{ kind: 'attribute', key: 'strength', minimum: 2 }];

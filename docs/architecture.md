@@ -25,6 +25,12 @@ Campanhas referenciam o mundo, o sistema de RPG e a versão exata do ruleset por
 
 `game_rolls` guarda resultados gerados pelo backend. Participantes podem consultar o histórico, mas somente o papel `service_role` usado no backend recebe permissão de inserção; não há permissões para alterar ou excluir resultados. O núcleo aceita adaptadores específicos por sistema e versão; nenhum sistema publicado está conectado a um adaptador oficial nesta etapa. O adaptador de demonstração é explicitamente experimental e não é registrado pela API de produção.
 
+O Sistema Próprio — RPG armazena snapshots de regras por campanha em `campaign_rule_versions`. A primeira versão copia as regras padrão publicadas; edições do proprietário criam novas versões, e triggers impedem atualizar ou remover snapshots antigos. A criação de personagem e os testes usam a versão vinculada à ficha. O backend valida escolhas, limites, requisitos, incompatibilidades e orçamento com os custos armazenados, sem confiar em custos ou saldo enviados pelo frontend.
+
+O catálogo de inventário é autorizado por campanha e vinculado ao ruleset base. Itens e eventos de histórico são mantidos separadamente. Aquisições e movimentações usam funções PostgreSQL transacionais, acessíveis apenas pelo `service_role`, que bloqueiam a ficha durante a operação e gravam item e evento na mesma transação; chaves de idempotência são únicas por personagem.
+
+O Mestre IA recebe dados da campanha, snapshot de regras da ficha, perfil mecânico do personagem e inventário atual. O provedor apenas gera mensagens; alterações mecânicas continuam sob validação das rotas próprias de personagem e inventário.
+
 ## API
 
 - `GET /api/v1/health`: estado da API, sem autenticação.
@@ -34,6 +40,9 @@ Campanhas referenciam o mundo, o sistema de RPG e a versão exata do ruleset por
 - `/api/v1/campaigns/:campaignId/characters`: listagem e CRUD de instâncias de personagens da campanha.
 - `POST /api/v1/campaigns/:campaignId/rolls`, `POST /api/v1/campaigns/:campaignId/checks` e `GET /api/v1/campaigns/:campaignId/rolls`: rolagens autenticadas, testes conforme adaptador disponível e histórico paginado.
 - `GET /api/v1/game-systems` e `GET /api/v1/game-systems/:id/rulesets`: catálogo publicado para os formulários de campanha.
+- `GET` e `PUT /api/v1/campaigns/:campaignId/rules`, além de `POST /api/v1/campaigns/:campaignId/characters/from-rules`: regras versionadas e criação de fichas pelo Sistema Próprio — RPG.
+- `/api/v1/campaigns/:campaignId/inventory` e `/api/v1/campaigns/:campaignId/characters/:characterId/inventory`: catálogo, inventário e histórico; operações mutáveis são transacionais no banco.
+- `/api/v1/campaigns/:campaignId/ai/messages`: mensagens e histórico do Mestre IA, com contexto carregado pelo backend.
 
 Configure `CORS_ORIGIN` com a origem exata do frontend. O middleware registra método, caminho, status e duração; erros não expõem stack traces na resposta de produção.
 

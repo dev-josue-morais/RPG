@@ -68,7 +68,15 @@ export interface InventoryService {
 }
 
 function throwDatabaseError(error: PostgrestError, operation: string): never {
+  if (error.code === '23505') throw new ApiError(409, 'Esta operação de inventário já foi registrada.');
+  if (error.code === '23514') throw new ApiError(422, 'A operação de inventário não passou pela validação.');
+  if (error.code === 'P0002') throw new ApiError(404, 'Personagem ou item de inventário não encontrado.');
+  if (error.code === '55000') throw new ApiError(409, 'A operação não está disponível no estado atual da campanha.');
   throw new Error(`Falha na operação de banco "${operation}" (${error.code}).`);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function catalogRow(row: Record<string, unknown>): InventoryCatalogItem {
@@ -140,38 +148,9 @@ export function createInventoryService(client: SupabaseClient, writer: SupabaseC
     return data;
   }
 
-  async function ensureFreshOperation(campaignId: string, characterId: string, idempotencyKey?: string) {
-    if (!idempotencyKey) return;
-    const existing = await client.from('character_inventory_events')
-      .select('id').eq('campaign_id', campaignId).eq('character_id', characterId)
-      .eq('idempotency_key', idempotencyKey).maybeSingle();
-    if (existing.error) throwDatabaseError(existing.error, 'check inventory idempotency');
-    if (existing.data) throw new ApiError(409, 'Esta operação de inventário já foi registrada.');
-  }
-
-  async function event(input: {
-    campaignId: string; characterId: string; actorId: string; itemId: string|null;
-    catalogItemId: string|null; eventType: InventoryEventType; quantity: number;
-    fromLocation?: string|null; toLocation?: string|null; origin: string;
-    idempotencyKey?: string;
-    itemName: string;
-  }) {
-    const { error } = await writer.from('character_inventory_events').insert({
-      campaign_id: input.campaignId,
-      character_id: input.characterId,
-      actor_id: input.actorId,
-      item_id: input.itemId,
-      catalog_item_id: input.catalogItemId,
-      event_type: input.eventType,
-      quantity: input.quantity,
-      from_location: input.fromLocation ?? null,
-      to_location: input.toLocation ?? null,
-      origin: input.origin,
-      metadata: { itemName: input.itemName },
-      idempotency_key: input.idempotencyKey ?? null
-    });
-    if (error?.code === '23505') throw new ApiError(409, 'Esta operação de inventário já foi registrada.');
-    if (error) throwDatabaseError(error, 'record inventory event');
+  function inventoryResult(value: unknown, operation: string) {
+    if (!isRecord(value)) throw new Error(`Resposta inválida do banco na operação "${operation}".`);
+    return itemRow(value);
   }
 
   return {
@@ -248,7 +227,6 @@ export function createInventoryService(client: SupabaseClient, writer: SupabaseC
         throw new ApiError(409, 'A seleção de recursos iniciais terminou quando a campanha foi iniciada.');
       }
       await ensureCharacter(campaignId, characterId, actorId);
-      await ensureFreshOperation(campaignId, characterId, idempotencyKey);
       if (!Number.isSafeInteger(quantity) || quantity < 1) throw new ApiError(422, 'A quantidade adquirida deve ser positiva.');
       const catalog = await client.from('campaign_inventory_catalog')
         .select('*').eq('campaign_id', campaignId).eq('id', catalogItemId).maybeSingle();
@@ -257,94 +235,32 @@ export function createInventoryService(client: SupabaseClient, writer: SupabaseC
       if (catalog.data.max_initial_quantity !== null && quantity > catalog.data.max_initial_quantity) {
         throw new ApiError(422, 'A quantidade excede o limite inicial autorizado.');
       }
-      const existing = await client.from('character_inventory_items').select('*')
-        .eq('campaign_id', campaignId).eq('character_id', characterId).eq('catalog_item_id', catalogItemId).maybeSingle();
-      if (existing.error) throwDatabaseError(existing.error, 'load existing inventory item');
-      let result;
-      if (existing.data) {
-        if (catalog.data.max_initial_quantity !== null
-          && existing.data.quantity + quantity > catalog.data.max_initial_quantity) {
-          throw new ApiError(422, 'A quantidade total excede o limite inicial autorizado.');
-        }
-        result = await writer.from('character_inventory_items').update({ quantity: existing.data.quantity + quantity })
-          .eq('id', existing.data.id).select('*').single();
-      } else {
-        result = await writer.from('character_inventory_items').insert({
-          campaign_id: campaignId,
-          character_id: characterId,
-          owner_id: actorId,
-          catalog_item_id: catalogItemId,
-          name: catalog.data.name,
-          description: catalog.data.description,
-          category: catalog.data.category,
-          equipment_type: catalog.data.equipment_type,
-          consumable: catalog.data.consumable,
-          weight: catalog.data.weight,
-          value: catalog.data.value,
-          quantity,
-          location: 'carried',
-          state: 'normal'
-        }).select('*').single();
-      }
-      if (result.error) throwDatabaseError(result.error, 'acquire inventory item');
-      await event({
-        campaignId, characterId, actorId, itemId: (result.data as Record<string, unknown>).id as string,
-        catalogItemId, eventType: 'item_adquirido', quantity, toLocation: 'carried',
-        origin: 'seleção inicial autorizada', idempotencyKey, itemName: catalog.data.name
+      const { data, error } = await writer.rpc('acquire_campaign_inventory_item', {
+        p_campaign_id: campaignId,
+        p_character_id: characterId,
+        p_actor_id: actorId,
+        p_catalog_item_id: catalogItemId,
+        p_quantity: quantity,
+        p_idempotency_key: idempotencyKey ?? null
       });
-      return itemRow(result.data as Record<string, unknown>);
+      if (error) throwDatabaseError(error, 'acquire inventory item atomically');
+      return inventoryResult(data, 'acquire inventory item atomically');
     },
     async mutate(campaignId, characterId, actorId, itemId, action, quantity = 1, idempotencyKey) {
       await ensureMember(campaignId);
       await ensureCharacter(campaignId, characterId, actorId);
-      await ensureFreshOperation(campaignId, characterId, idempotencyKey);
-      const loaded = await client.from('character_inventory_items').select('*')
-        .eq('campaign_id', campaignId).eq('character_id', characterId).eq('id', itemId).maybeSingle();
-      if (loaded.error) throwDatabaseError(loaded.error, 'load inventory item');
-      if (!loaded.data) throw new ApiError(404, 'Item não encontrado no inventário deste personagem.');
-      const item = loaded.data;
       if (!Number.isSafeInteger(quantity) || quantity < 1) throw new ApiError(422, 'A quantidade deve ser positiva.');
-      let patch: Record<string, unknown> = {};
-      let eventType: InventoryEventType = 'quantidade_alterada';
-      let fromLocation = item.location as string;
-      let toLocation: string|null = item.location as string;
-      if (action === 'equip') {
-        if (!['weapon','armor','tool','backpack','special'].includes(item.equipment_type)) {
-          throw new ApiError(422, 'Este tipo de item não pode ser equipado.');
-        }
-        patch.location = 'equipped'; eventType = 'item_equipado'; toLocation = 'equipped';
-      }
-      if (action === 'unequip') { patch.location = 'carried'; eventType = 'item_desequipado'; toLocation = 'carried'; }
-      if (action === 'store') { patch.location = 'stored'; eventType = 'item_guardado'; toLocation = 'stored'; }
-      if (action === 'consume') {
-        if (!item.consumable) throw new ApiError(422, 'Somente itens consumíveis podem ser consumidos.');
-        eventType = 'item_consumido';
-      }
-      if (action === 'discard') eventType = 'item_descartado';
-      if (action === 'consume' || action === 'discard') {
-        if (quantity > item.quantity) throw new ApiError(422, 'Quantidade insuficiente no inventário.');
-        const remaining = item.quantity - quantity;
-        if (remaining < 0) throw new ApiError(422, 'A quantidade não pode ficar negativa.');
-        patch.quantity = remaining;
-      }
-      let result;
-      if (patch.quantity === 0) {
-        result = await writer.from('character_inventory_items').delete().eq('id', itemId).select('*').maybeSingle();
-      } else {
-        result = await writer.from('character_inventory_items').update(patch).eq('id', itemId).select('*').single();
-      }
-      if (result.error) throwDatabaseError(result.error, 'mutate inventory item');
-      await event({
-        campaignId,
-        characterId,
-        actorId,
-        itemId: patch.quantity === 0 ? null : itemId,
-        catalogItemId: item.catalog_item_id,
-        eventType, quantity, fromLocation, toLocation,
-        origin: 'ação do personagem', idempotencyKey, itemName: item.name
+      const { data, error } = await writer.rpc('mutate_campaign_inventory_item', {
+        p_campaign_id: campaignId,
+        p_character_id: characterId,
+        p_actor_id: actorId,
+        p_item_id: itemId,
+        p_action: action,
+        p_quantity: quantity,
+        p_idempotency_key: idempotencyKey ?? null
       });
-      if (patch.quantity === 0) return itemRow({ ...item, quantity: 0 });
-      return itemRow(result.data as Record<string, unknown>);
+      if (error) throwDatabaseError(error, 'mutate inventory item atomically');
+      return inventoryResult(data, 'mutate inventory item atomically');
     }
   };
 }

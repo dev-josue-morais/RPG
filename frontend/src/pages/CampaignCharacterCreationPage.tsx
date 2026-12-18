@@ -41,14 +41,18 @@ function requirementMet(choices: Choices, requirement: OwnRpgRequirement) {
 }
 
 function costSummary(rules: OwnRpgRules, choices: Choices) {
-  const attributesSpent = rules.attributes.reduce((sum, item) =>
+  const attributesSpent = rules.attributes.filter((item) => item.enabled).reduce((sum, item) =>
     sum + (choices.attributes[item.key] ?? item.minimum) * item.costPerRank, 0);
-  const skillsSpent = rules.skills.reduce((sum, item) => sum + (choices.skills[item.key] ?? 0) * item.costPerRank, 0);
-  const advantagesChosen = rules.advantages.reduce((sum, item) => sum + (choices.advantages[item.key] ?? 0), 0);
-  const disadvantagesChosen = rules.disadvantages.reduce((sum, item) => sum + (choices.disadvantages[item.key] ?? 0), 0);
+  const skillsSpent = rules.skills.filter((item) => item.enabled).reduce((sum, item) =>
+    sum + (choices.skills[item.key] ?? 0) * item.costPerRank, 0);
+  const advantagesChosen = rules.advantages.filter((item) => item.enabled)
+    .reduce((sum, item) => sum + (choices.advantages[item.key] ?? 0), 0);
+  const disadvantagesChosen = rules.disadvantages.filter((item) => item.enabled)
+    .reduce((sum, item) => sum + (choices.disadvantages[item.key] ?? 0), 0);
   const spent = attributesSpent + skillsSpent
-    + rules.advantages.reduce((sum, item) => sum + (choices.advantages[item.key] ?? 0) * item.cost, 0);
-  const credits = rules.disadvantages.reduce((sum, item) =>
+    + rules.advantages.filter((item) => item.enabled)
+      .reduce((sum, item) => sum + (choices.advantages[item.key] ?? 0) * item.cost, 0);
+  const credits = rules.disadvantages.filter((item) => item.enabled).reduce((sum, item) =>
     sum + (choices.disadvantages[item.key] ?? 0) * item.credit, 0);
   return {
     spent, credits, attributesSpent, skillsSpent, advantagesChosen, disadvantagesChosen,

@@ -1,6 +1,6 @@
 # Mestre IA RPG
 
-Aplicação web mobile-first para o Mestre IA RPG. Inclui autenticação, perfil protegido, mundos, campanhas e personagens, API REST e configuração PWA. Combate e narrador IA ainda não fazem parte do projeto.
+Aplicação web mobile-first para o Mestre IA RPG. Inclui autenticação, perfil protegido, mundos, campanhas, personagens, regras próprias versionadas, inventário, motor de testes, integração com Mestre IA, API REST e configuração PWA.
 
 ## Requisitos
 
@@ -29,7 +29,7 @@ Os sistemas D&D 5e e Tormenta20 constam no catálogo, mas a criação de campanh
 
 Em **Meus Personagens**, crie modelos independentes com informações genéricas e editáveis. Ao usar um modelo em uma campanha, o sistema cria uma instância própria da ficha; alterações posteriores no modelo não modificam essa instância. Campos como atributos, nível, vida, defesa e experiência não recebem cálculos automáticos nem regras específicas de sistema.
 
-As fichas independentes são privadas ao proprietário. Personagens de campanha são visíveis aos participantes autorizados e só podem ser editados ou removidos pelo seu proprietário. A migration correspondente depende da migration de mundos e campanhas; aplique a cadeia local em ordem depois de conferir o histórico Supabase.
+As fichas independentes são privadas ao proprietário. Personagens de campanha são visíveis aos participantes autorizados e só podem ser editados ou removidos pelo seu proprietário. Campanhas no Sistema Próprio — RPG recebem regras padrão versionadas; o proprietário pode publicar novas versões sem alterar fichas antigas. O backend valida os custos e limites do orçamento. O catálogo de inventário é autorizado pelo proprietário da campanha e cada movimentação registra seu histórico.
 
 ## Verificação
 
