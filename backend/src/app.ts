@@ -11,6 +11,8 @@ import type { VerifyAccessToken } from './auth/authVerifier.js';
 import { createCampaignAiRouter, type CampaignAiServiceFactory } from './routes/campaignAi.js';
 import { createInventoryRouter, type InventoryServiceFactory } from './routes/inventory.js';
 import { createCampaignRulesRouter, type CampaignRulesServiceFactory } from './routes/campaignRules.js';
+import { createCombatRouter, type CombatServiceFactory } from './routes/combat.js';
+import { createCampaignNpcRouter, type CampaignNpcServiceFactory } from './routes/npcs.js';
 
 export function createApp(
   verifyAccessToken: VerifyAccessToken,
@@ -20,7 +22,9 @@ export function createApp(
   engineServiceFactory: RpgEngineServiceFactory,
   campaignAiServiceFactory?: CampaignAiServiceFactory,
   inventoryServiceFactory?: InventoryServiceFactory,
-  campaignRulesServiceFactory?: CampaignRulesServiceFactory
+  campaignRulesServiceFactory?: CampaignRulesServiceFactory,
+  combatServiceFactory?: CombatServiceFactory,
+  campaignNpcServiceFactory?: CampaignNpcServiceFactory
 ) {
   const app = express();
   app.disable('x-powered-by');
@@ -43,6 +47,8 @@ export function createApp(
   app.use('/api/v1', createCampaignAiRouter(verifyAccessToken, campaignAiServiceFactory));
   if (inventoryServiceFactory) app.use('/api/v1', createInventoryRouter(verifyAccessToken, inventoryServiceFactory));
   if (campaignRulesServiceFactory) app.use('/api/v1', createCampaignRulesRouter(verifyAccessToken, campaignRulesServiceFactory));
+  if (combatServiceFactory) app.use('/api/v1', createCombatRouter(verifyAccessToken, combatServiceFactory));
+  if (campaignNpcServiceFactory) app.use('/api/v1', createCampaignNpcRouter(verifyAccessToken, campaignNpcServiceFactory));
   app.use((_request, response) => {
     response.status(404).json({ error: 'Rota não encontrada.' });
   });

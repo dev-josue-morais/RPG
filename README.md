@@ -31,6 +31,12 @@ Em **Meus Personagens**, crie modelos independentes com informações genéricas
 
 As fichas independentes são privadas ao proprietário. Personagens de campanha são visíveis aos participantes autorizados e só podem ser editados ou removidos pelo seu proprietário. Campanhas no Sistema Próprio — RPG recebem regras padrão versionadas; o proprietário pode publicar novas versões sem alterar fichas antigas. O backend valida os custos e limites do orçamento. O catálogo de inventário é autorizado pelo proprietário da campanha e cada movimentação registra seu histórico.
 
+## NPCs e criaturas
+
+NPCs e criaturas usam templates versionados e instâncias próprias da campanha, sem depender do orçamento ou da ficha de personagem dos jogadores. Instâncias preservam a versão de origem, localização na exploração, situação, memórias, relações e histórico. Dados mecânicos e segredos ficam em tabelas separadas, com leitura restrita ao mestre; a IA só recebe segredos quando o mestre autoriza o uso na cena atual. Propostas da IA são validadas e permanecem pendentes até aprovação do mestre. NPCs ativos podem ser adicionados a encontros em preparação, sem habilitar ataques ou cálculos de combate.
+
+As migrations `20261218225710_create_campaign_combat.sql`, `20261218231500_create_campaign_npcs.sql` e `20261218231600_allow_npc_combat_participants.sql` são alterações locais ainda não aplicadas. Revise e autorize sua aplicação antes de usar combate ou NPCs em outro ambiente.
+
 ## Verificação
 
 - `npm test` executa os testes da API.

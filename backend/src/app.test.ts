@@ -38,6 +38,8 @@ import type {
 import type { CampaignAiMessage, CampaignAiService } from './services/campaignAiService.js';
 import type { ExplorationState } from './exploration/types.js';
 import type { InventoryItem, InventoryService } from './services/inventoryService.js';
+import type { CombatService } from './combat/combatService.js';
+import type { CombatActionDescription, CombatCommandResult, CombatDistance, CombatState } from './combat/types.js';
 
 const playerId = '00000000-0000-4000-8000-000000000001';
 const otherPlayerId = '00000000-0000-4000-8000-000000000002';
@@ -276,6 +278,7 @@ const campaignCharacters = new Map<string, { record: CampaignCharacterRecord; ow
 const gameRolls = new Map<string, GameRollRecord[]>();
 const aiMessages = new Map<string, CampaignAiMessage[]>();
 const inventoryMutationActors: string[] = [];
+const combatMutationActors: string[] = [];
 
 const inventoryTestService: InventoryService = {
   async listCatalog() { return []; },
@@ -304,8 +307,41 @@ const inventoryTestService: InventoryService = {
       createdAt: now,
       updatedAt: now
     };
+
     return item;
   }
+};
+
+const combatTestService: CombatService = {
+  async createEncounter(campaignId, userId) {
+    if (!memberships.has(`${campaignId}:${userId}`)) throw new ApiError(404, 'Campanha não encontrada ou sem acesso.');
+    combatMutationActors.push(userId);
+    return { encounterId: crypto.randomUUID(), command: 'create_encounter' };
+  },
+  async listEncounters() { return []; },
+  async getState(): Promise<CombatState> { throw new Error('Not used in this test.'); },
+  async addParticipant(): Promise<CombatCommandResult> { throw new Error('Not used in this test.'); },
+  async addNpcParticipant(): Promise<CombatCommandResult> { throw new Error('Not used in this test.'); },
+  async registerInitiative(): Promise<CombatCommandResult> { throw new Error('Not used in this test.'); },
+  async calculateInitiative(): Promise<CombatCommandResult> { throw new Error('Not used in this test.'); },
+  async setDistance(): Promise<CombatCommandResult> { throw new Error('Not used in this test.'); },
+  async configureMovement(): Promise<CombatCommandResult> { throw new Error('Not used in this test.'); },
+  async configureReactions(): Promise<CombatCommandResult> { throw new Error('Not used in this test.'); },
+  async setParticipantStatus(): Promise<CombatCommandResult> { throw new Error('Not used in this test.'); },
+  async startEncounter(): Promise<CombatCommandResult> { throw new Error('Not used in this test.'); },
+  async advanceTurn(): Promise<CombatCommandResult> { throw new Error('Not used in this test.'); },
+  async endRound(): Promise<CombatCommandResult> { throw new Error('Not used in this test.'); },
+  async useAction(
+    _campaignId: string, _encounterId: string, _userId: string, _requestId: string,
+    _participantId: string, _action: CombatActionDescription
+  ): Promise<CombatCommandResult> { throw new Error('Not used in this test.'); },
+  async move(
+    _campaignId: string, _encounterId: string, _userId: string, _requestId: string,
+    _participantId: string, _targetParticipantId: string, _expectedDistance: CombatDistance,
+    _distance: CombatDistance
+  ): Promise<CombatCommandResult> { throw new Error('Not used in this test.'); },
+  async useReaction(): Promise<CombatCommandResult> { throw new Error('Not used in this test.'); },
+  async endEncounter(): Promise<CombatCommandResult> { throw new Error('Not used in this test.'); }
 };
 
 class FakeCharacterService implements CharacterService {
@@ -677,7 +713,7 @@ const app = createApp(async (token) => {
     }
   };
   return aiService;
-}, () => inventoryTestService);
+}, () => inventoryTestService, undefined, () => combatTestService);
 
 async function createTestCampaign() {
   const worldResponse = await request(app)
@@ -706,6 +742,7 @@ describe('API v1', () => {
     gameRolls.clear();
     aiMessages.clear();
     inventoryMutationActors.length = 0;
+    combatMutationActors.length = 0;
   });
 
   it('responde ao health check sem autenticação', async () => {
@@ -738,6 +775,28 @@ describe('API v1', () => {
 
     assert.equal(forgedRequest.status, 400);
     assert.deepEqual(inventoryMutationActors, [playerId]);
+  });
+
+  it('obtém o ator do combate da sessão e rejeita actorId no corpo', async () => {
+    const campaign = await createTestCampaign();
+    const route = `/api/v1/campaigns/${campaign.body.campaign.id}/combat/encounters`;
+    const requestId = crypto.randomUUID();
+
+    const validRequest = await request(app)
+      .post(route)
+      .set('Authorization', 'Bearer valid-test-token')
+      .send({ requestId });
+
+    assert.equal(validRequest.status, 201);
+    assert.deepEqual(combatMutationActors, [playerId]);
+
+    const forgedRequest = await request(app)
+      .post(route)
+      .set('Authorization', 'Bearer valid-test-token')
+      .send({ requestId: crypto.randomUUID(), actorId: otherPlayerId });
+
+    assert.equal(forgedRequest.status, 400);
+    assert.deepEqual(combatMutationActors, [playerId]);
   });
 
   it('rejeita tokens inválidos', async () => {

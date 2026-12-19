@@ -201,6 +201,25 @@ h2 { margin: .4rem 0 0; font-size: clamp(1.25rem, 4vw, 1.8rem); }
 .exploration-discoveries ul { display: grid; gap: .35rem; padding-left: 1.25rem; }
 .exploration-memory { padding: .75rem; border-left: 2px solid var(--gold); background: rgba(255,255,255,.025); }
 .exploration-events { display: grid; gap: .2rem; }
+.campaign-npc-section { display: grid; gap: 1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+.npc-layout { display: grid; grid-template-columns: minmax(210px, .7fr) minmax(0, 1.3fr); align-items: start; gap: 1rem; }
+.npc-list, .npc-manager { display: grid; align-content: start; gap: .75rem; min-width: 0; }
+.npc-list-item { display: grid; gap: .3rem; width: 100%; padding: .85rem; border: 1px solid var(--line); border-radius: 7px; background: #211e19; color: var(--paper); text-align: left; }
+.npc-list-item.is-selected { border-color: var(--gold); background: #2a251b; }
+.npc-list-item span, .npc-list-item small { color: var(--muted); overflow-wrap: anywhere; }
+.npc-form { width: 100%; max-width: none; }
+.npc-form h3, .npc-proposals h3 { margin: 0; font-family: Georgia, 'Times New Roman', serif; }
+.npc-form label, .npc-inline-form label, .npc-proposals label { display: grid; gap: .45rem; color: var(--paper); font-size: .9rem; font-weight: 700; }
+.npc-form input, .npc-form textarea, .npc-form select, .npc-inline-form textarea, .npc-inline-form select, .npc-proposals textarea { width: 100%; min-height: 44px; padding: .7rem .8rem; border: 1px solid #625947; border-radius: 5px; background: #191713; color: var(--paper); }
+.npc-form textarea, .npc-inline-form textarea, .npc-proposals textarea { resize: vertical; }
+.npc-form .form-actions { justify-content: flex-start; }
+.npc-details { display: grid; gap: .55rem; }
+.npc-details h3, .npc-details h4 { margin: .2rem 0; }
+.npc-details p { margin: .25rem 0; overflow-wrap: anywhere; }
+.npc-details code { white-space: pre-wrap; overflow-wrap: anywhere; }
+.npc-inline-form { display: grid; gap: .55rem; margin-top: .75rem; padding-top: .85rem; border-top: 1px solid var(--line); }
+.npc-proposals { display: grid; gap: .75rem; }
+.npc-proposals .rpg-card { display: grid; gap: .5rem; }
 .inventory-section { display: grid; gap: 1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
 .inventory-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
 .inventory-list { display: grid; gap: .65rem; }
@@ -277,6 +296,7 @@ h2 { margin: .4rem 0 0; font-size: clamp(1.25rem, 4vw, 1.8rem); }
   .template-picker .button { flex: 1 1 100%; }
   .pagination { font-size: .78rem; }
   .dice-tools-grid { grid-template-columns: 1fr; }
+  .npc-layout { grid-template-columns: 1fr; }
   .exploration-location { grid-template-columns: 1fr; }
   .exploration-paths article { align-items: flex-start; flex-direction: column; }
   .exploration-paths article .button { width: 100%; }

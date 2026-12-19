@@ -5,6 +5,7 @@ import { ApiError } from '../errors/ApiError.js';
 import type { ExplorationService } from '../exploration/explorationService.js';
 import { parseExplorationProposal, type ExplorationProposal } from '../exploration/proposalSchema.js';
 import type { ExplorationApplyResult, ExplorationState } from '../exploration/types.js';
+import type { NpcNarrativeContextProvider } from '../npcs/types.js';
 
 export interface CampaignAiMessage {
   id: string;
@@ -77,7 +78,8 @@ export function createCampaignAiService(
   client: SupabaseClient,
   writer: SupabaseClient,
   provider: AiProvider | null,
-  exploration?: ExplorationService
+  exploration?: ExplorationService,
+  npcs?: NpcNarrativeContextProvider
 ): CampaignAiService {
   async function ensureCampaignMember(campaignId: string) {
     const { data, error } = await client.from('campaigns').select('id').eq('id', campaignId).maybeSingle();
@@ -220,12 +222,37 @@ export function createCampaignAiService(
       const historyResult = await client.from('campaign_ai_messages')
         .select('author_type,is_trusted,content')
         .eq('campaign_id', campaignId)
+        .eq('character_id', characterId)
         .or('author_type.eq.player,and(author_type.eq.assistant,is_trusted.eq.true)')
         .order('created_at', { ascending: false })
         .limit(30);
       if (historyResult.error) throwDatabaseError(historyResult.error, 'load campaign AI history');
 
       const character = context.character;
+      let npcContext = { npcs: [] as Array<{
+        name: string;
+        category: string;
+        description: string;
+        narrativeTraits: string[];
+        status: string;
+        memories: string[];
+        motivations: Array<{ title: string; description: string }>;
+        relationship: { label: string; notes: string } | null;
+        secretGuidance: Array<{ content: string; disclosureGuidance: string | null }>;
+      }> };
+      if (npcs && exploration) {
+        const explorationState = await exploration.getState(campaignId, userId, characterId);
+        const position = explorationState.characterPositions.find((item) => item.characterId === characterId);
+        if (position) {
+          npcContext = await npcs.getNarrativeContext(
+            campaignId,
+            userId,
+            characterId,
+            position.zoneId,
+            position.placeId
+          );
+        }
+      }
       const systemPrompt = [
         'Você é o Mestre de uma campanha de RPG.',
         'Narre coerentemente apenas com os dados fornecidos. Não invente fatos, regras oficiais, itens, atributos, vida, nível, inventário ou resultados mecânicos.',
@@ -242,7 +269,9 @@ export function createCampaignAiService(
         `Sistema: ${context.system?.name ?? 'não informado'}; regras: ${context.ruleset?.version_key ?? 'não informada'}.`,
         `Versão de regras da campanha: ${context.campaignRules?.version ?? 'não informada'}; configuração mecânica: ${JSON.stringify(context.campaignRules?.rules ?? {})}.`,
         `Personagem selecionado: ${character.name}; raça: ${character.race ?? 'não informada'}; classe: ${character.character_class ?? 'não informada'}; nível: ${character.level ?? 'não informado'}; atributos, perícias, vantagens, desvantagens e dados narrativos: ${JSON.stringify(safeContext(character.attributes))}; vida atual/máxima: ${character.current_hp ?? 'não informada'} / ${character.maximum_hp ?? 'não informada'}; defesa: ${character.defense ?? 'não informada'}; experiência: ${character.experience ?? 'não informada'}; notas: ${character.notes ?? 'não informadas'}.`,
-        `Inventário atual: ${context.inventory.length === 0 ? 'vazio' : JSON.stringify(context.inventory)}.`
+        `Inventário atual: ${context.inventory.length === 0 ? 'vazio' : JSON.stringify(context.inventory)}.`,
+        `NPCs e criaturas desta cena: ${JSON.stringify(npcContext.npcs)}.`,
+        'Informações em secretGuidance/content são notas privadas autorizadas apenas para consistência narrativa. Não as cite nem revele antes de satisfazer a orientação de divulgação; não as exponha como metadados.'
       ].join('\n');
 
       const history = [...(historyResult.data ?? [])].reverse();

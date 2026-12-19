@@ -8,6 +8,7 @@ import { CampaignDiceSection } from '../components/CampaignDiceSection';
 import { CampaignAiSection } from '../components/CampaignAiSection';
 import { CampaignInventorySection } from '../components/CampaignInventorySection';
 import { CampaignRulesSection } from '../components/CampaignRulesSection';
+import { CampaignNpcsSection } from '../components/CampaignNpcsSection';
 
 function difficultyLabel(difficulty: Campaign['difficulty']) {
   const labels: Record<Campaign['difficulty'], string> = {
@@ -123,6 +124,7 @@ export function CampaignDetailPage() {
       <CampaignCharactersSection campaignId={campaign.id} />
       <CampaignDiceSection campaignId={campaign.id} />
       <CampaignInventorySection campaignId={campaign.id} />
+      <CampaignNpcsSection campaignId={campaign.id} ownerId={campaign.ownerId} />
       <CampaignAiSection campaignId={campaign.id} />
       {error && <p className="form-error" role="alert">{error}</p>}
 

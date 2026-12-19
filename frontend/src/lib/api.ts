@@ -344,6 +344,72 @@ export interface CampaignAiPage {
   pagination: { limit: number; offset: number; total: number };
 }
 
+export interface NpcDraft {
+  name: string;
+  category: string;
+  description: string;
+  narrativeTraits: string[];
+  mechanics: Record<string, string | number | boolean | null>;
+  motivations: Array<{ title: string; description: string }>;
+}
+
+export interface NpcLocation {
+  regionId: string | null;
+  zoneId: string | null;
+  placeId: string | null;
+  regionName: string | null;
+  zoneName: string | null;
+  placeName: string | null;
+}
+
+export interface CampaignNpc {
+  id: string;
+  campaignId: string;
+  sourceTemplateId: string | null;
+  sourceVersion: number | null;
+  name: string;
+  category: string;
+  description: string;
+  narrativeTraits: string[];
+  status: string;
+  visibility: 'gm_only' | 'campaign';
+  location: NpcLocation;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CampaignNpcDetails {
+  npc: CampaignNpc;
+  aiContextPolicy: 'never' | 'at_scene' | null;
+  mechanics: Record<string, unknown> | null;
+  currentState: Record<string, unknown> | null;
+  secrets: { content: string; aiPolicy: 'never' | 'at_scene'; disclosureGuidance: string | null } | null;
+  memories: Array<{ id: string; npcId: string; content: string; audience: 'gm_only' | 'players'; zoneId: string | null; occurredAt: string }>;
+  relations: Array<{ id: string; npcId: string; targetType: 'character' | 'npc'; targetId: string; label: string; notes: string; audience: 'gm_only' | 'players' }>;
+  motivations: Array<{ id: string; npcId: string; title: string; description: string; status: 'active' | 'fulfilled' | 'abandoned'; audience: 'gm_only' | 'players' }>;
+  events: Array<{ id: string; npcId: string; eventType: string; summary: string; audience: 'gm_only' | 'players'; zoneId: string | null; occurredAt: string }>;
+}
+
+export interface CampaignNpcProposal {
+  id: string;
+  campaignId: string;
+  status: 'pending' | 'approved' | 'rejected';
+  draft: NpcDraft;
+  createdAt: string;
+  npcId: string | null;
+}
+
+export interface NpcTemplate {
+  id: string;
+  ownerId: string;
+  campaignId: string | null;
+  scope: 'private' | 'campaign' | 'public';
+  currentVersion: number;
+  currentDraft: NpcDraft;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface ExplorationRegion {
   id: string;
   campaignId: string;
@@ -796,6 +862,194 @@ export const rpgApi = {
   }) {
     return request<{ exploration: CampaignExplorationResult }>(
       `/campaigns/${encodeURIComponent(campaignId)}/exploration`,
+      accessToken,
+      { method: 'POST', body: input }
+    );
+  },
+  listCampaignNpcs(accessToken: string, campaignId: string) {
+    return request<{ items: CampaignNpc[] }>(
+      `/campaigns/${encodeURIComponent(campaignId)}/npcs`,
+      accessToken
+    );
+  },
+  getCampaignNpcLocations(accessToken: string, campaignId: string) {
+    return request<{ items: NpcLocation[] }>(
+      `/campaigns/${encodeURIComponent(campaignId)}/npcs/locations`,
+      accessToken
+    );
+  },
+  getCampaignNpc(accessToken: string, campaignId: string, npcId: string) {
+    return request<{ details: CampaignNpcDetails }>(
+      `/campaigns/${encodeURIComponent(campaignId)}/npcs/${encodeURIComponent(npcId)}`,
+      accessToken
+    );
+  },
+  createCampaignNpc(accessToken: string, campaignId: string, input: {
+    requestId: string;
+    draft: NpcDraft;
+    status?: string;
+    visibility?: 'gm_only' | 'campaign';
+    aiContextPolicy?: 'never' | 'at_scene';
+    currentState?: Record<string, unknown>;
+    location?: { regionId?: string | null; zoneId?: string | null; placeId?: string | null };
+  }) {
+    return request<{ npc: { npcId: string } }>(
+      `/campaigns/${encodeURIComponent(campaignId)}/npcs`,
+      accessToken,
+      { method: 'POST', body: input }
+    );
+  },
+  createCampaignNpcFromTemplate(accessToken: string, campaignId: string, input: {
+    requestId: string;
+    templateId: string;
+    version: number;
+    name?: string;
+    status?: string;
+    visibility?: 'gm_only' | 'campaign';
+    aiContextPolicy?: 'never' | 'at_scene';
+    currentState?: Record<string, unknown>;
+    location?: { regionId?: string | null; zoneId?: string | null; placeId?: string | null };
+  }) {
+    return request<{ npc: { npcId: string } }>(
+      `/campaigns/${encodeURIComponent(campaignId)}/npcs/from-template`,
+      accessToken,
+      { method: 'POST', body: input }
+    );
+  },
+  updateCampaignNpc(accessToken: string, campaignId: string, npcId: string, input: {
+    requestId: string;
+    name?: string;
+    category?: string;
+    description?: string;
+    narrativeTraits?: string[];
+    mechanics?: Record<string, string | number | boolean | null>;
+    currentState?: Record<string, unknown>;
+    motivations?: Array<{ title: string; description: string }>;
+    status?: string;
+    visibility?: 'gm_only' | 'campaign';
+    aiContextPolicy?: 'never' | 'at_scene';
+    location?: { regionId?: string | null; zoneId?: string | null; placeId?: string | null };
+  }) {
+    return request<{ npc: { npcId: string } }>(
+      `/campaigns/${encodeURIComponent(campaignId)}/npcs/${encodeURIComponent(npcId)}`,
+      accessToken,
+      { method: 'PATCH', body: input }
+    );
+  },
+  setCampaignNpcSecret(accessToken: string, campaignId: string, npcId: string, input: {
+    requestId: string;
+    content: string;
+    aiPolicy: 'never' | 'at_scene';
+    disclosureGuidance: string | null;
+  }) {
+    return request<{ secret: { npcId: string } }>(
+      `/campaigns/${encodeURIComponent(campaignId)}/npcs/${encodeURIComponent(npcId)}/secret`,
+      accessToken,
+      { method: 'PUT', body: input }
+    );
+  },
+  addCampaignNpcMemory(accessToken: string, campaignId: string, npcId: string, input: {
+    requestId: string;
+    content: string;
+    audience: 'gm_only' | 'players';
+    zoneId: string | null;
+  }) {
+    return request<{ memory: { memoryId: string } }>(
+      `/campaigns/${encodeURIComponent(campaignId)}/npcs/${encodeURIComponent(npcId)}/memories`,
+      accessToken,
+      { method: 'POST', body: input }
+    );
+  },
+  setCampaignNpcRelation(accessToken: string, campaignId: string, npcId: string, input: {
+    requestId: string;
+    targetType: 'character' | 'npc';
+    targetCharacterId?: string | null;
+    targetNpcId?: string | null;
+    label: string;
+    notes: string;
+    audience: 'gm_only' | 'players';
+  }) {
+    return request<{ relation: { relationId: string } }>(
+      `/campaigns/${encodeURIComponent(campaignId)}/npcs/${encodeURIComponent(npcId)}/relations`,
+      accessToken,
+      { method: 'PUT', body: input }
+    );
+  },
+  addCampaignNpcMotivation(accessToken: string, campaignId: string, npcId: string, input: {
+    requestId: string;
+    title: string;
+    description: string;
+    audience: 'gm_only' | 'players';
+  }) {
+    return request<{ motivation: { motivationId: string } }>(
+      `/campaigns/${encodeURIComponent(campaignId)}/npcs/${encodeURIComponent(npcId)}/motivations`,
+      accessToken,
+      { method: 'POST', body: input }
+    );
+  },
+  listCampaignNpcProposals(accessToken: string, campaignId: string) {
+    return request<{ items: CampaignNpcProposal[] }>(
+      `/campaigns/${encodeURIComponent(campaignId)}/npc-proposals`,
+      accessToken
+    );
+  },
+  generateCampaignNpcProposal(accessToken: string, campaignId: string, input: {
+    requestId: string;
+    intent: string;
+    zoneId: string | null;
+  }) {
+    return request<{ proposal: { proposalId: string; status: 'pending'; draft: NpcDraft } }>(
+      `/campaigns/${encodeURIComponent(campaignId)}/npc-proposals`,
+      accessToken,
+      { method: 'POST', body: input }
+    );
+  },
+  approveCampaignNpcProposal(accessToken: string, campaignId: string, proposalId: string, input: {
+    requestId: string;
+    draft?: NpcDraft;
+    status?: string;
+    visibility?: 'gm_only' | 'campaign';
+    aiContextPolicy?: 'never' | 'at_scene';
+    currentState?: Record<string, unknown>;
+    location?: { regionId?: string | null; zoneId?: string | null; placeId?: string | null };
+  }) {
+    return request<{ npc: { npcId: string } }>(
+      `/campaigns/${encodeURIComponent(campaignId)}/npc-proposals/${encodeURIComponent(proposalId)}/approve`,
+      accessToken,
+      { method: 'POST', body: input }
+    );
+  },
+  rejectCampaignNpcProposal(accessToken: string, campaignId: string, proposalId: string, requestId: string) {
+    return request<null>(
+      `/campaigns/${encodeURIComponent(campaignId)}/npc-proposals/${encodeURIComponent(proposalId)}/reject`,
+      accessToken,
+      { method: 'POST', body: { requestId } }
+    );
+  },
+  listCampaignNpcTemplates(accessToken: string, campaignId: string) {
+    return request<{ items: NpcTemplate[] }>(
+      `/campaigns/${encodeURIComponent(campaignId)}/npc-templates`,
+      accessToken
+    );
+  },
+  createCampaignNpcTemplate(accessToken: string, campaignId: string, input: {
+    requestId: string;
+    scope: 'private' | 'campaign' | 'public';
+    draft: NpcDraft;
+  }) {
+    return request<{ template: { templateId: string; version: number } }>(
+      `/campaigns/${encodeURIComponent(campaignId)}/npc-templates`,
+      accessToken,
+      { method: 'POST', body: input }
+    );
+  },
+  saveCampaignNpcTemplateVersion(accessToken: string, campaignId: string, templateId: string, input: {
+    requestId: string;
+    expectedVersion: number;
+    draft: NpcDraft;
+  }) {
+    return request<{ template: { templateId: string; version: number } }>(
+      `/campaigns/${encodeURIComponent(campaignId)}/npc-templates/${encodeURIComponent(templateId)}/versions`,
       accessToken,
       { method: 'POST', body: input }
     );

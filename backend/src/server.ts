@@ -10,6 +10,8 @@ import { createCampaignAiService } from './services/campaignAiService.js';
 import { createInventoryService } from './services/inventoryService.js';
 import { createCampaignRulesService } from './services/campaignRulesService.js';
 import { createExplorationService } from './exploration/explorationService.js';
+import { createCombatService } from './combat/combatService.js';
+import { createCampaignNpcService } from './npcs/npcService.js';
 
 const config = loadEnv();
 const supabaseOptions = {
@@ -45,15 +47,27 @@ const app = createApp(
       apiUrl: config.AI_API_URL,
       model: config.AI_MODEL
     });
+    const explorationService = createExplorationService(userClient, writerClient);
     return createCampaignAiService(
       userClient,
       writerClient,
       provider,
-      createExplorationService(userClient, writerClient)
+      explorationService,
+      createCampaignNpcService(userClient, writerClient, provider)
     );
   },
   (accessToken) => createInventoryService(createUserScopedClient(accessToken), writerClient),
-  (accessToken) => createCampaignRulesService(createUserScopedClient(accessToken), writerClient)
+  (accessToken) => createCampaignRulesService(createUserScopedClient(accessToken), writerClient),
+  (accessToken) => createCombatService(createUserScopedClient(accessToken), writerClient),
+  (accessToken) => {
+    const userClient = createUserScopedClient(accessToken);
+    const provider = createOpenAiCompatibleProvider({
+      apiKey: config.AI_API_KEY,
+      apiUrl: config.AI_API_URL,
+      model: config.AI_MODEL
+    });
+    return createCampaignNpcService(userClient, writerClient, provider);
+  }
 );
 
 app.listen(config.PORT, () => {

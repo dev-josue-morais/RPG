@@ -4,6 +4,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { AiChatMessage } from '../ai/provider.js';
 import type { ExplorationService } from '../exploration/explorationService.js';
 import type { ExplorationApplyResult, ExplorationState } from '../exploration/types.js';
+import type { NpcNarrativeContextProvider } from '../npcs/types.js';
 import { createCampaignAiService } from './campaignAiService.js';
 
 const campaignId = '51000000-0000-4000-8000-000000000001';
@@ -208,6 +209,7 @@ class TestQuery {
     if (this.table === 'campaign_ai_messages') {
       const rows = this.database.messages
         .filter((message) => message.campaign_id === this.filters.get('campaign_id'))
+        .filter((message) => !this.filters.has('character_id') || message.character_id === this.filters.get('character_id'))
         .filter((message) => !this.trustFilter
           || message.author_type === 'player'
           || (message.author_type === 'assistant' && message.is_trusted))
@@ -222,7 +224,11 @@ class TestQuery {
   }
 }
 
-function createFixture(failAssistantWrite = false, generatedResponses: string[] = []) {
+function createFixture(
+  failAssistantWrite = false,
+  generatedResponses: string[] = [],
+  npcContext?: NpcNarrativeContextProvider
+) {
   const database = new TestDatabase(failAssistantWrite);
   const messagesSentToModel: AiChatMessage[][] = [];
   const appliedProposals: unknown[] = [];
@@ -266,7 +272,8 @@ function createFixture(failAssistantWrite = false, generatedResponses: string[] 
     database,
     messagesSentToModel,
     appliedProposals,
-    service: createCampaignAiService(database.user, database.writer, provider, explorationService)
+    explorationState,
+    service: createCampaignAiService(database.user, database.writer, provider, explorationService, npcContext)
   };
 }
 
@@ -322,6 +329,45 @@ describe('campaign AI trusted message history', () => {
       fixture.service.sendMessage(campaignId, userId, characterId, 'Avançar'),
       /save assistant AI message.*42501/
     );
+  });
+
+  it('adds only the selected character scene NPC context to the AI prompt', async () => {
+    let receivedLocation: [string, string | null] | null = null;
+    const npcContext: NpcNarrativeContextProvider = {
+      async getNarrativeContext(_campaignId, _userId, _characterId, zoneId, placeId) {
+        receivedLocation = [zoneId, placeId];
+        return {
+          npcs: [{
+            name: 'Saira',
+            category: 'merchant',
+            description: 'Uma comerciante cautelosa.',
+            narrativeTraits: ['Observadora'],
+            status: 'active',
+            memories: ['Ela viu a caravana partir.'],
+            motivations: [],
+            relationship: null,
+            secretGuidance: [{ content: 'Ela protege uma passagem secreta.', disclosureGuidance: 'Não revelar antes de uma conversa privada.' }]
+          }]
+        };
+      }
+    };
+    const fixture = createFixture(false, [], npcContext);
+    fixture.explorationState.characterPositions.push({
+      campaignId,
+      characterId,
+      zoneId: '51000000-0000-4000-8000-000000000020',
+      placeId: '51000000-0000-4000-8000-000000000021',
+      updatedAt: new Date().toISOString()
+    });
+
+    await fixture.service.sendMessage(campaignId, userId, characterId, 'Converso com Saira.');
+
+    assert.deepEqual(receivedLocation, [
+      '51000000-0000-4000-8000-000000000020',
+      '51000000-0000-4000-8000-000000000021'
+    ]);
+    assert.match(fixture.messagesSentToModel[0][0].content, /Ela protege uma passagem secreta/);
+    assert.match(fixture.messagesSentToModel[0][0].content, /Não as cite nem revele/);
   });
 
   it('validates a structured proposal, persists it through the exploration service, then narrates', async () => {
