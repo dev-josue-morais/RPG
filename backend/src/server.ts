@@ -9,6 +9,7 @@ import { createOpenAiCompatibleProvider } from './ai/provider.js';
 import { createCampaignAiService } from './services/campaignAiService.js';
 import { createInventoryService } from './services/inventoryService.js';
 import { createCampaignRulesService } from './services/campaignRulesService.js';
+import { createExplorationService } from './exploration/explorationService.js';
 
 const config = loadEnv();
 const supabaseOptions = {
@@ -38,12 +39,18 @@ const app = createApp(
   (accessToken) => createCharacterService(createUserScopedClient(accessToken)),
   (accessToken) => createRpgEngineService(createUserScopedClient(accessToken), writerClient),
   (accessToken) => {
+    const userClient = createUserScopedClient(accessToken);
     const provider = createOpenAiCompatibleProvider({
       apiKey: config.AI_API_KEY,
       apiUrl: config.AI_API_URL,
       model: config.AI_MODEL
     });
-    return createCampaignAiService(createUserScopedClient(accessToken), writerClient, provider);
+    return createCampaignAiService(
+      userClient,
+      writerClient,
+      provider,
+      createExplorationService(userClient, writerClient)
+    );
   },
   (accessToken) => createInventoryService(createUserScopedClient(accessToken), writerClient),
   (accessToken) => createCampaignRulesService(createUserScopedClient(accessToken), writerClient)

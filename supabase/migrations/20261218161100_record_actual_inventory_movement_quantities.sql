@@ -32,6 +32,16 @@ begin
       using errcode = '23514';
   end if;
 
+  perform 1
+    from public.campaign_members
+   where campaign_id = p_campaign_id
+     and user_id = p_actor_id
+   for key share;
+  if not found then
+    raise exception 'The actor is not a member of this campaign.'
+      using errcode = 'P0002';
+  end if;
+
   select * into selected_character
     from public.campaign_characters
    where id = p_character_id

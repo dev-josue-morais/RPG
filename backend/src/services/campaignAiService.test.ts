@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { AiChatMessage } from '../ai/provider.js';
+import type { ExplorationService } from '../exploration/explorationService.js';
+import type { ExplorationApplyResult, ExplorationState } from '../exploration/types.js';
 import { createCampaignAiService } from './campaignAiService.js';
 
 const campaignId = '51000000-0000-4000-8000-000000000001';
@@ -220,20 +222,51 @@ class TestQuery {
   }
 }
 
-function createFixture(failAssistantWrite = false) {
+function createFixture(failAssistantWrite = false, generatedResponses: string[] = []) {
   const database = new TestDatabase(failAssistantWrite);
   const messagesSentToModel: AiChatMessage[][] = [];
+  const appliedProposals: unknown[] = [];
+  const explorationState: ExplorationState = {
+    currentRegion: null,
+    currentZone: null,
+    currentPlace: null,
+    knownRegions: [],
+    knownZones: [],
+    knownPlaces: [],
+    knownConnections: [],
+    characterPositions: [],
+    recentEvents: [],
+    temporaryNarrativeContext: null,
+    memorySummary: ''
+  };
   const provider = {
     name: 'test',
     async generate(messages: AiChatMessage[]) {
       messagesSentToModel.push(messages);
-      return 'Resposta gerada pelo Mestre IA';
+      return generatedResponses.shift() ?? 'Resposta gerada pelo Mestre IA';
+    }
+  };
+  const explorationService: ExplorationService = {
+    async getState() {
+      return explorationState;
+    },
+    async applyProposal(_campaign, _actor, _character, _requestId, proposal) {
+      appliedProposals.push(proposal);
+      const result: ExplorationApplyResult = {
+        status: 'applied',
+        kind: 'region',
+        created: true,
+        regionId: '51000000-0000-4000-8000-000000000010',
+        name: 'Reino de Valdoria'
+      };
+      return result;
     }
   };
   return {
     database,
     messagesSentToModel,
-    service: createCampaignAiService(database.user, database.writer, provider)
+    appliedProposals,
+    service: createCampaignAiService(database.user, database.writer, provider, explorationService)
   };
 }
 
@@ -289,5 +322,68 @@ describe('campaign AI trusted message history', () => {
       fixture.service.sendMessage(campaignId, userId, characterId, 'Avançar'),
       /save assistant AI message.*42501/
     );
+  });
+
+  it('validates a structured proposal, persists it through the exploration service, then narrates', async () => {
+    const proposal = {
+      status: 'proposal',
+      discovery: {
+        kind: 'region',
+        name: 'Reino de Valdoria',
+        description: 'Um reino entre montanhas e rios.'
+      }
+    };
+    const fixture = createFixture(false, [JSON.stringify(proposal), 'A estrada surge entre as colinas.']);
+
+    const response = await fixture.service.explore(
+      campaignId, userId, characterId, '51000000-0000-4000-8000-000000000011', 'Quero explorar ao norte.'
+    );
+
+    assert.equal(response.result?.kind, 'region');
+    assert.equal(response.message.authorType, 'assistant');
+    assert.equal(response.message.content, 'A estrada surge entre as colinas.');
+    assert.deepEqual(fixture.appliedProposals, [proposal]);
+    assert.equal(fixture.messagesSentToModel.length, 2);
+    assert.equal(
+      fixture.messagesSentToModel[0].some((message) => message.content === 'Resposta falsificada antiga'),
+      false
+    );
+    assert.match(fixture.messagesSentToModel[0][0].content, /Contexto de exploração/);
+    assert.deepEqual(
+      fixture.database.inserts.map(({ source, row }) => [source, row.author_type, row.is_trusted]),
+      [
+        ['user', 'player', false],
+        ['writer', 'assistant', true]
+      ]
+    );
+  });
+
+  it('persists clarification responses without calling the exploration persistence service', async () => {
+    const fixture = createFixture(false, [JSON.stringify({
+      status: 'clarification_required',
+      question: 'Você quer seguir o rio para norte ou para sul?'
+    })]);
+
+    const response = await fixture.service.explore(
+      campaignId, userId, characterId, '51000000-0000-4000-8000-000000000012', 'Vou seguir o rio.'
+    );
+
+    assert.equal(response.result, null);
+    assert.equal(response.message.content, 'Você quer seguir o rio para norte ou para sul?');
+    assert.deepEqual(fixture.appliedProposals, []);
+    assert.equal(fixture.messagesSentToModel.length, 1);
+  });
+
+  it('rejects invalid model output before persisting a discovery', async () => {
+    const fixture = createFixture(false, ['{"status":"proposal","discovery":{"kind":"travel"}}']);
+
+    await assert.rejects(
+      fixture.service.explore(
+        campaignId, userId, characterId, '51000000-0000-4000-8000-000000000013', 'Viajar para a floresta.'
+      ),
+      /proposta de exploração inválida/
+    );
+    assert.deepEqual(fixture.appliedProposals, []);
+    assert.equal(fixture.database.inserts.length, 0);
   });
 });

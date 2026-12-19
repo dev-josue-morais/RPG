@@ -36,6 +36,8 @@ import type {
   WorldRecord
 } from './services/rpgService.js';
 import type { CampaignAiMessage, CampaignAiService } from './services/campaignAiService.js';
+import type { ExplorationState } from './exploration/types.js';
+import type { InventoryItem, InventoryService } from './services/inventoryService.js';
 
 const playerId = '00000000-0000-4000-8000-000000000001';
 const otherPlayerId = '00000000-0000-4000-8000-000000000002';
@@ -273,6 +275,38 @@ const templates = new Map<string, { record: CharacterTemplateRecord; ownerId: st
 const campaignCharacters = new Map<string, { record: CampaignCharacterRecord; ownerId: string }>();
 const gameRolls = new Map<string, GameRollRecord[]>();
 const aiMessages = new Map<string, CampaignAiMessage[]>();
+const inventoryMutationActors: string[] = [];
+
+const inventoryTestService: InventoryService = {
+  async listCatalog() { return []; },
+  async configureCatalog() { throw new Error('Not used in this test.'); },
+  async listItems() { return []; },
+  async listEvents() { return []; },
+  async acquire() { throw new Error('Not used in this test.'); },
+  async mutate(campaignId, characterId, actorId, itemId) {
+    inventoryMutationActors.push(actorId);
+    const now = new Date().toISOString();
+    const item: InventoryItem = {
+      id: itemId,
+      campaignId,
+      characterId,
+      catalogItemId: null,
+      name: 'Item de teste',
+      description: null,
+      category: 'geral',
+      equipmentType: 'none',
+      consumable: false,
+      weight: null,
+      value: null,
+      quantity: 1,
+      location: 'stored',
+      state: 'normal',
+      createdAt: now,
+      updatedAt: now
+    };
+    return item;
+  }
+};
 
 class FakeCharacterService implements CharacterService {
   constructor(private readonly userId: string) {}
@@ -555,6 +589,58 @@ const app = createApp(async (token) => {
 }, (token) => {
   const userId = token === 'other-test-token' ? otherPlayerId : playerId;
   const aiService: CampaignAiService = {
+    async getExplorationState(campaignId, actorId, characterId) {
+      if (!memberships.has(`${campaignId}:${actorId}`)) {
+        throw new ApiError(404, 'Campanha não encontrada ou sem acesso.');
+      }
+      const character = [...campaignCharacters.values()].find((entry) =>
+        entry.record.id === characterId
+        && entry.record.campaignId === campaignId
+        && entry.ownerId === actorId
+      );
+      if (!character) throw new ApiError(404, 'Personagem não encontrado nesta campanha ou sem acesso.');
+      const state: ExplorationState = {
+        currentRegion: null,
+        currentZone: null,
+        currentPlace: null,
+        knownRegions: [],
+        knownZones: [],
+        knownPlaces: [],
+        knownConnections: [],
+        characterPositions: [],
+        recentEvents: [],
+        temporaryNarrativeContext: null,
+        memorySummary: ''
+      };
+      return state;
+    },
+    async explore(campaignId, actorId, characterId, _requestId, intent) {
+      if (actorId !== playerId) throw new ApiError(403, 'Ator de teste inválido.');
+      if (!memberships.has(`${campaignId}:${actorId}`)) {
+        throw new ApiError(404, 'Campanha não encontrada ou sem acesso.');
+      }
+      const character = [...campaignCharacters.values()].find((entry) =>
+        entry.record.id === characterId
+        && entry.record.campaignId === campaignId
+        && entry.ownerId === actorId
+      );
+      if (!character) throw new ApiError(404, 'Personagem não encontrado nesta campanha ou sem acesso.');
+      const message: CampaignAiMessage = {
+        id: crypto.randomUUID(),
+        campaignId,
+        characterId,
+        authorType: 'assistant',
+        isTrusted: true,
+        content: `Esclarecimento sobre: ${intent}`,
+        createdAt: new Date().toISOString()
+      };
+      return {
+        proposal: { status: 'clarification_required', question: message.content },
+        result: null,
+        state: await this.getExplorationState(campaignId, actorId, characterId),
+        message
+      };
+    },
     async listMessages(campaignId, pagination) {
       if (!memberships.has(`${campaignId}:${userId}`)) {
         throw new ApiError(404, 'Campanha não encontrada ou sem acesso.');
@@ -591,7 +677,7 @@ const app = createApp(async (token) => {
     }
   };
   return aiService;
-});
+}, () => inventoryTestService);
 
 async function createTestCampaign() {
   const worldResponse = await request(app)
@@ -619,6 +705,7 @@ describe('API v1', () => {
     campaignCharacters.clear();
     gameRolls.clear();
     aiMessages.clear();
+    inventoryMutationActors.length = 0;
   });
 
   it('responde ao health check sem autenticação', async () => {
@@ -630,6 +717,27 @@ describe('API v1', () => {
   it('protege /me contra requisições sem token', async () => {
     const response = await request(app).get('/api/v1/me');
     assert.equal(response.status, 401);
+  });
+
+  it('obtém o ator do inventário da sessão e rejeita actorId no corpo', async () => {
+    const route = '/api/v1/campaigns/30000000-0000-4000-8000-000000000001/characters/30000000-0000-4000-8000-000000000002/inventory/30000000-0000-4000-8000-000000000003/actions';
+    const authorization = 'Bearer valid-test-token';
+
+    const validRequest = await request(app)
+      .post(route)
+      .set('Authorization', authorization)
+      .send({ action: 'store', idempotencyKey: 'store-from-session' });
+
+    assert.equal(validRequest.status, 200);
+    assert.deepEqual(inventoryMutationActors, [playerId]);
+
+    const forgedRequest = await request(app)
+      .post(route)
+      .set('Authorization', authorization)
+      .send({ action: 'store', actorId: otherPlayerId, idempotencyKey: 'forged-actor' });
+
+    assert.equal(forgedRequest.status, 400);
+    assert.deepEqual(inventoryMutationActors, [playerId]);
   });
 
   it('rejeita tokens inválidos', async () => {
@@ -1249,5 +1357,67 @@ describe('API v1', () => {
       .set('Authorization', 'Bearer valid-test-token')
       .send({ characterId, content: 'falha-provador' });
     assert.equal(providerFailure.status, 502);
+  });
+
+  it('protege o estado e a ação de exploração pela sessão autenticada', async () => {
+    const campaignResponse = await createTestCampaign();
+    const campaignId = campaignResponse.body.campaign.id as string;
+    const characterResponse = await request(app)
+      .post(`/api/v1/campaigns/${campaignId}/characters`)
+      .set('Authorization', 'Bearer valid-test-token')
+      .send({
+        name: 'Exploradora',
+        race: null,
+        characterClass: null,
+        level: 1,
+        attributes: {},
+        currentHp: null,
+        maximumHp: null,
+        defense: null,
+        experience: null,
+        notes: null,
+        status: 'active'
+      });
+    const characterId = characterResponse.body.character.id as string;
+
+    const unauthenticated = await request(app)
+      .get(`/api/v1/campaigns/${campaignId}/exploration`)
+      .query({ characterId });
+    assert.equal(unauthenticated.status, 401);
+
+    const state = await request(app)
+      .get(`/api/v1/campaigns/${campaignId}/exploration`)
+      .set('Authorization', 'Bearer valid-test-token')
+      .query({ characterId });
+    assert.equal(state.status, 200);
+    assert.deepEqual(state.body.state.knownZones, []);
+
+    const forgedActor = await request(app)
+      .post(`/api/v1/campaigns/${campaignId}/exploration`)
+      .set('Authorization', 'Bearer valid-test-token')
+      .send({
+        characterId,
+        requestId: crypto.randomUUID(),
+        intent: 'Quero seguir o rio.',
+        actorId: otherPlayerId
+      });
+    assert.equal(forgedActor.status, 400);
+
+    const exploration = await request(app)
+      .post(`/api/v1/campaigns/${campaignId}/exploration`)
+      .set('Authorization', 'Bearer valid-test-token')
+      .send({
+        characterId,
+        requestId: crypto.randomUUID(),
+        intent: 'Quero seguir o rio.'
+      });
+    assert.equal(exploration.status, 200);
+    assert.equal(exploration.body.exploration.proposal.status, 'clarification_required');
+
+    const inaccessible = await request(app)
+      .get(`/api/v1/campaigns/${campaignId}/exploration`)
+      .set('Authorization', 'Bearer other-test-token')
+      .query({ characterId });
+    assert.equal(inaccessible.status, 404);
   });
 });

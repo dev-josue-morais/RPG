@@ -16,6 +16,14 @@ const sendSchema = z.object({
   characterId: uuidSchema,
   content: z.string().trim().min(1).max(4000)
 }).strict();
+const explorationQuerySchema = z.object({
+  characterId: uuidSchema
+}).strict();
+const explorationSchema = z.object({
+  characterId: uuidSchema,
+  requestId: uuidSchema,
+  intent: z.string().trim().min(1).max(4000)
+}).strict();
 
 function asyncRoute(handler: (request: Request, response: Response) => Promise<void>): RequestHandler {
   return (request, response, next) => {
@@ -48,6 +56,28 @@ export function createCampaignAiRouter(
     if (!request.user) throw new ApiError(401, 'Sessão inválida ou expirada.');
     const message = await getService(request).sendMessage(campaignId, request.user.id, input.characterId, input.content);
     response.status(201).json({ message });
+  }));
+
+  router.get('/campaigns/:campaignId/exploration', requireAuth, asyncRoute(async (request, response) => {
+    const campaignId = uuidSchema.parse(request.params.campaignId);
+    const { characterId } = explorationQuerySchema.parse(request.query);
+    if (!request.user) throw new ApiError(401, 'Sessão inválida ou expirada.');
+    const state = await getService(request).getExplorationState(campaignId, request.user.id, characterId);
+    response.json({ state });
+  }));
+
+  router.post('/campaigns/:campaignId/exploration', requireAuth, asyncRoute(async (request, response) => {
+    const campaignId = uuidSchema.parse(request.params.campaignId);
+    const input = explorationSchema.parse(request.body);
+    if (!request.user) throw new ApiError(401, 'Sessão inválida ou expirada.');
+    const exploration = await getService(request).explore(
+      campaignId,
+      request.user.id,
+      input.characterId,
+      input.requestId,
+      input.intent
+    );
+    response.status(200).json({ exploration });
   }));
 
   return router;

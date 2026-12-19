@@ -344,6 +344,96 @@ export interface CampaignAiPage {
   pagination: { limit: number; offset: number; total: number };
 }
 
+export interface ExplorationRegion {
+  id: string;
+  campaignId: string;
+  name: string;
+  description: string;
+  discoveredAt: string;
+}
+
+export interface ExplorationZone {
+  id: string;
+  campaignId: string;
+  regionId: string;
+  name: string;
+  description: string;
+  zoneType: string;
+  discoveredAt: string;
+}
+
+export interface ExplorationPlace {
+  id: string;
+  campaignId: string;
+  zoneId: string;
+  name: string;
+  description: string;
+  discoveredAt: string;
+}
+
+export interface ExplorationConnection {
+  id: string;
+  campaignId: string;
+  fromZoneId: string;
+  toZoneId: string;
+  name: string;
+  connectionType: string;
+  travelNotes: string | null;
+  discoveredAt: string;
+}
+
+export interface ExplorationEvent {
+  id: string;
+  campaignId: string;
+  characterId: string | null;
+  eventType: string;
+  regionId: string | null;
+  zoneId: string | null;
+  placeId: string | null;
+  connectionId: string | null;
+  summary: string;
+  occurredAt: string;
+}
+
+export interface ExplorationState {
+  currentRegion: ExplorationRegion | null;
+  currentZone: ExplorationZone | null;
+  currentPlace: ExplorationPlace | null;
+  knownRegions: ExplorationRegion[];
+  knownZones: ExplorationZone[];
+  knownPlaces: ExplorationPlace[];
+  knownConnections: ExplorationConnection[];
+  characterPositions: Array<{
+    campaignId: string;
+    characterId: string;
+    zoneId: string;
+    placeId: string | null;
+    updatedAt: string;
+  }>;
+  recentEvents: ExplorationEvent[];
+  temporaryNarrativeContext: string | null;
+  memorySummary: string;
+}
+
+export interface CampaignExplorationResult {
+  proposal: unknown;
+  result: {
+    status: 'applied';
+    kind: 'region' | 'zone' | 'place' | 'connection' | 'travel';
+    created: boolean;
+    regionId?: string;
+    zoneId?: string;
+    placeId?: string;
+    connectionId?: string | null;
+    fromZoneId?: string;
+    toZoneId?: string;
+    positionChanged?: boolean;
+    name: string;
+  } | null;
+  state: ExplorationState;
+  message: CampaignAiMessage;
+}
+
 export type InventoryLocation = 'equipped' | 'carried' | 'stored';
 export type InventoryEquipmentType = 'none' | 'weapon' | 'armor' | 'tool' | 'backpack' | 'consumable' | 'currency' | 'survival' | 'special';
 
@@ -690,6 +780,24 @@ export const rpgApi = {
       `/campaigns/${encodeURIComponent(campaignId)}/ai/messages`,
       accessToken,
       { method: 'POST', body: { characterId, content } }
+    );
+  },
+  getCampaignExploration(accessToken: string, campaignId: string, characterId: string) {
+    const query = new URLSearchParams({ characterId });
+    return request<{ state: ExplorationState }>(
+      `/campaigns/${encodeURIComponent(campaignId)}/exploration?${query}`,
+      accessToken
+    );
+  },
+  exploreCampaign(accessToken: string, campaignId: string, input: {
+    characterId: string;
+    requestId: string;
+    intent: string;
+  }) {
+    return request<{ exploration: CampaignExplorationResult }>(
+      `/campaigns/${encodeURIComponent(campaignId)}/exploration`,
+      accessToken,
+      { method: 'POST', body: input }
     );
   },
   listInventoryCatalog(accessToken: string, campaignId: string) {

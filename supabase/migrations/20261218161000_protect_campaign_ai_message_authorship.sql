@@ -33,7 +33,11 @@ begin
   end if;
 
   if auth.role() is distinct from 'service_role'
-    and (new.author_type <> 'player' or new.is_trusted) then
+    and (
+      new.author_type <> 'player'
+      or new.author_id is distinct from auth.uid()
+      or new.is_trusted
+    ) then
     raise exception 'Only the trusted backend may write assistant messages or change message authorship.'
       using errcode = '42501';
   end if;

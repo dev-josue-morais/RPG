@@ -1,11 +1,12 @@
 begin;
 
-select plan(15);
+select plan(30);
 
 insert into auth.users (id, email)
 values
   ('51000000-0000-4000-8000-000000000003', 'ai-inventory-player@example.test'),
-  ('51000000-0000-4000-8000-000000000007', 'ai-inventory-owner@example.test');
+  ('51000000-0000-4000-8000-000000000007', 'ai-inventory-owner@example.test'),
+  ('51000000-0000-4000-8000-000000000018', 'ai-inventory-outsider@example.test');
 
 insert into public.game_systems (id, slug, name, is_published)
 values (
@@ -43,12 +44,31 @@ values (
   'narrativo'
 );
 
-insert into public.campaign_members (campaign_id, user_id, member_role)
+insert into public.campaigns (
+  id, world_id, owner_id, name, game_system_id, ruleset_version_id, narrative_style
+)
 values (
-  '51000000-0000-4000-8000-000000000001',
-  '51000000-0000-4000-8000-000000000003',
-  'player'
+  '51000000-0000-4000-8000-000000000015',
+  '51000000-0000-4000-8000-000000000010',
+  '51000000-0000-4000-8000-000000000007',
+  'AI Inventory Other Campaign',
+  '51000000-0000-4000-8000-000000000008',
+  '51000000-0000-4000-8000-000000000009',
+  'narrativo'
 );
+
+insert into public.campaign_members (campaign_id, user_id, member_role)
+values
+  (
+    '51000000-0000-4000-8000-000000000001',
+    '51000000-0000-4000-8000-000000000003',
+    'player'
+  ),
+  (
+    '51000000-0000-4000-8000-000000000015',
+    '51000000-0000-4000-8000-000000000003',
+    'player'
+  );
 
 insert into public.campaign_characters (id, campaign_id, owner_id, name)
 values (
@@ -56,6 +76,14 @@ values (
   '51000000-0000-4000-8000-000000000001',
   '51000000-0000-4000-8000-000000000003',
   'Inventory Test Character'
+);
+
+insert into public.campaign_characters (id, campaign_id, owner_id, name)
+values (
+  '51000000-0000-4000-8000-000000000016',
+  '51000000-0000-4000-8000-000000000015',
+  '51000000-0000-4000-8000-000000000003',
+  'Other Campaign Character'
 );
 
 insert into public.campaign_inventory_catalog (
@@ -68,6 +96,22 @@ values (
   'Test blade',
   'weapon',
   'weapon'
+);
+
+insert into public.character_inventory_items (
+  id, campaign_id, character_id, owner_id,
+  name, category, equipment_type, quantity, location
+)
+values (
+  '51000000-0000-4000-8000-000000000017',
+  '51000000-0000-4000-8000-000000000015',
+  '51000000-0000-4000-8000-000000000016',
+  '51000000-0000-4000-8000-000000000003',
+  'Other campaign item',
+  'tool',
+  'tool',
+  2,
+  'carried'
 );
 
 insert into public.character_inventory_items (
@@ -126,6 +170,22 @@ select lives_ok(
 
 select throws_ok(
   $$insert into public.campaign_ai_messages (campaign_id, author_id, author_type, is_trusted, content)
+    values ('51000000-0000-4000-8000-000000000001', '51000000-0000-4000-8000-000000000007', 'player', false, 'Impersonated player message')$$,
+  '42501',
+  null,
+  'A player cannot insert a message attributed to another member'
+);
+
+select throws_ok(
+  $$insert into public.campaign_ai_messages (campaign_id, author_id, author_type, is_trusted, content)
+    values ('51000000-0000-4000-8000-000000000001', '51000000-0000-4000-8000-000000000003', 'player', true, 'Trusted player message')$$,
+  '42501',
+  null,
+  'A player cannot mark their message as trusted'
+);
+
+select throws_ok(
+  $$insert into public.campaign_ai_messages (campaign_id, author_id, author_type, is_trusted, content)
     values ('51000000-0000-4000-8000-000000000001', null, 'assistant', false, 'Forged assistant message')$$,
   '42501',
   null,
@@ -137,7 +197,7 @@ select throws_ok(
     where campaign_id = '51000000-0000-4000-8000-000000000001' and author_type = 'player'$$,
   '42501',
   null,
-  'An authenticated member cannot change message authorship'
+  'Authenticated members cannot update campaign AI messages'
 );
 
 select is(
@@ -196,6 +256,21 @@ select is(
   'Campaign members can read trusted assistant history'
 );
 
+select throws_ok(
+  $$select public.mutate_campaign_inventory_item(
+    '51000000-0000-4000-8000-000000000001',
+    '51000000-0000-4000-8000-000000000002',
+    '51000000-0000-4000-8000-000000000003',
+    '51000000-0000-4000-8000-000000000012',
+    'equip',
+    1,
+    'authenticated-cannot-execute'
+  )$$,
+  '42501',
+  null,
+  'Authenticated users cannot execute the inventory mutation function'
+);
+
 reset role;
 do $$
 begin
@@ -225,6 +300,20 @@ select is(
   'The event records the actual item quantity, not the client request quantity'
 );
 
+select is(
+  (select quantity from public.character_inventory_items
+    where id = '51000000-0000-4000-8000-000000000012'),
+  4,
+  'Equipping preserves the full item stack'
+);
+
+select is(
+  (select location from public.character_inventory_items
+    where id = '51000000-0000-4000-8000-000000000012'),
+  'equipped',
+  'Equipping changes the location of the item stack'
+);
+
 select throws_ok(
   $$select public.mutate_campaign_inventory_item(
     '51000000-0000-4000-8000-000000000001',
@@ -246,6 +335,122 @@ select is(
       and idempotency_key = 'equip-test-once'),
   1::bigint,
   'A repeated operation does not create a duplicate event'
+);
+
+select lives_ok(
+  $$select public.mutate_campaign_inventory_item(
+    '51000000-0000-4000-8000-000000000001',
+    '51000000-0000-4000-8000-000000000002',
+    '51000000-0000-4000-8000-000000000003',
+    '51000000-0000-4000-8000-000000000012',
+    'unequip',
+    1,
+    'unequip-test-once'
+  )$$,
+  'Unequipping succeeds for the whole item stack'
+);
+
+select is(
+  (select quantity from public.character_inventory_events
+    where campaign_id = '51000000-0000-4000-8000-000000000001'
+      and idempotency_key = 'unequip-test-once'),
+  4,
+  'Unequipping records the full quantity moved'
+);
+
+select is(
+  (select location from public.character_inventory_items
+    where id = '51000000-0000-4000-8000-000000000012'),
+  'carried',
+  'Unequipping returns the whole stack to carried'
+);
+
+select lives_ok(
+  $$select public.mutate_campaign_inventory_item(
+    '51000000-0000-4000-8000-000000000001',
+    '51000000-0000-4000-8000-000000000002',
+    '51000000-0000-4000-8000-000000000003',
+    '51000000-0000-4000-8000-000000000012',
+    'store',
+    1,
+    'store-test-once'
+  )$$,
+  'Storing succeeds for the whole item stack'
+);
+
+select is(
+  (select quantity from public.character_inventory_events
+    where campaign_id = '51000000-0000-4000-8000-000000000001'
+      and idempotency_key = 'store-test-once'),
+  4,
+  'Storing records the full quantity moved'
+);
+
+select is(
+  (select location from public.character_inventory_items
+    where id = '51000000-0000-4000-8000-000000000012'),
+  'stored',
+  'Storing changes the location of the whole stack'
+);
+
+select throws_ok(
+  $$select public.mutate_campaign_inventory_item(
+    '51000000-0000-4000-8000-000000000001',
+    '51000000-0000-4000-8000-000000000002',
+    '51000000-0000-4000-8000-000000000007',
+    '51000000-0000-4000-8000-000000000012',
+    'store',
+    1,
+    null
+  )$$,
+  'P0002',
+  null,
+  'An actor who does not own the character cannot mutate its inventory'
+);
+
+select throws_ok(
+  $$select public.mutate_campaign_inventory_item(
+    '51000000-0000-4000-8000-000000000001',
+    '51000000-0000-4000-8000-000000000002',
+    '51000000-0000-4000-8000-000000000018',
+    '51000000-0000-4000-8000-000000000012',
+    'store',
+    1,
+    null
+  )$$,
+  'P0002',
+  null,
+  'An actor who is not a campaign member cannot mutate inventory'
+);
+
+select throws_ok(
+  $$select public.mutate_campaign_inventory_item(
+    '51000000-0000-4000-8000-000000000001',
+    '51000000-0000-4000-8000-000000000016',
+    '51000000-0000-4000-8000-000000000003',
+    '51000000-0000-4000-8000-000000000012',
+    'store',
+    1,
+    null
+  )$$,
+  'P0002',
+  null,
+  'A character belonging to another campaign cannot be used'
+);
+
+select throws_ok(
+  $$select public.mutate_campaign_inventory_item(
+    '51000000-0000-4000-8000-000000000001',
+    '51000000-0000-4000-8000-000000000002',
+    '51000000-0000-4000-8000-000000000003',
+    '51000000-0000-4000-8000-000000000017',
+    'store',
+    1,
+    null
+  )$$,
+  'P0002',
+  null,
+  'An item belonging to another campaign cannot be mutated'
 );
 
 create function public.reject_test_inventory_event()
