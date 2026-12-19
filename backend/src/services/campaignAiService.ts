@@ -7,6 +7,7 @@ export interface CampaignAiMessage {
   campaignId: string;
   characterId: string | null;
   authorType: 'player' | 'assistant';
+  isTrusted: boolean;
   content: string;
   createdAt: string;
 }
@@ -26,6 +27,7 @@ interface MessageRow {
   campaign_id: string;
   character_id: string | null;
   author_type: 'player' | 'assistant';
+  is_trusted: boolean;
   content: string;
   created_at: string;
 }
@@ -40,6 +42,7 @@ function toMessage(row: MessageRow): CampaignAiMessage {
     campaignId: row.campaign_id,
     characterId: row.character_id,
     authorType: row.author_type,
+    isTrusted: row.is_trusted,
     content: row.content,
     createdAt: row.created_at
   };
@@ -51,7 +54,11 @@ function safeContext(value: unknown): Record<string, unknown> {
     : {};
 }
 
-export function createCampaignAiService(client: SupabaseClient, provider: AiProvider | null): CampaignAiService {
+export function createCampaignAiService(
+  client: SupabaseClient,
+  writer: SupabaseClient,
+  provider: AiProvider | null
+): CampaignAiService {
   async function ensureCampaignMember(campaignId: string) {
     const { data, error } = await client.from('campaigns').select('id').eq('id', campaignId).maybeSingle();
     if (error) throwDatabaseError(error, 'check campaign membership');
@@ -127,7 +134,7 @@ export function createCampaignAiService(client: SupabaseClient, provider: AiProv
     async listMessages(campaignId, pagination) {
       await ensureCampaignMember(campaignId);
       const { data, error, count } = await client.from('campaign_ai_messages')
-        .select('id,campaign_id,character_id,author_type,content,created_at', { count: 'exact' })
+        .select('id,campaign_id,character_id,author_type,is_trusted,content,created_at', { count: 'exact' })
         .eq('campaign_id', campaignId)
         .order('created_at', { ascending: true })
         .order('id', { ascending: true })
@@ -143,8 +150,9 @@ export function createCampaignAiService(client: SupabaseClient, provider: AiProv
       const context = await loadContext(campaignId, characterId, userId);
       if (!provider) throw new ApiError(503, 'O Mestre IA ainda não está configurado. Configure a chave da API no backend.');
       const historyResult = await client.from('campaign_ai_messages')
-        .select('author_type,content')
+        .select('author_type,is_trusted,content')
         .eq('campaign_id', campaignId)
+        .or('author_type.eq.player,and(author_type.eq.assistant,is_trusted.eq.true)')
         .order('created_at', { ascending: false })
         .limit(30);
       if (historyResult.error) throwDatabaseError(historyResult.error, 'load campaign AI history');
@@ -184,25 +192,29 @@ export function createCampaignAiService(client: SupabaseClient, provider: AiProv
         character_id: characterId,
         author_id: userId,
         author_type: 'player',
+        is_trusted: false,
         content
-      }).select('id,campaign_id,character_id,author_type,content,created_at').single();
+      }).select('id,campaign_id,character_id,author_type,is_trusted,content,created_at').single();
       if (playerError) throwDatabaseError(playerError, 'save player AI message');
 
+      let reply: string;
       try {
-        const reply = await provider.generate(messages);
-        const { data: assistantMessage, error: assistantError } = await client.from('campaign_ai_messages').insert({
-          campaign_id: campaignId,
-          character_id: characterId,
-          author_id: null,
-          author_type: 'assistant',
-          content: reply
-        }).select('id,campaign_id,character_id,author_type,content,created_at').single();
-        if (assistantError) throwDatabaseError(assistantError, 'save assistant AI message');
-        return toMessage(assistantMessage as MessageRow);
+        reply = await provider.generate(messages);
       } catch (error) {
         if (error instanceof ApiError) throw error;
         throw new ApiError(502, 'O provedor de IA falhou ao gerar a resposta.');
       }
+
+      const { data: assistantMessage, error: assistantError } = await writer.from('campaign_ai_messages').insert({
+        campaign_id: campaignId,
+        character_id: characterId,
+        author_id: null,
+        author_type: 'assistant',
+        is_trusted: true,
+        content: reply
+      }).select('id,campaign_id,character_id,author_type,is_trusted,content,created_at').single();
+      if (assistantError) throwDatabaseError(assistantError, 'save assistant AI message');
+      return toMessage(assistantMessage as MessageRow);
     }
   };
 }

@@ -334,6 +334,7 @@ export interface CampaignAiMessage {
   campaignId: string;
   characterId: string | null;
   authorType: 'player' | 'assistant';
+  isTrusted: boolean;
   content: string;
   createdAt: string;
 }

@@ -43,7 +43,7 @@ const app = createApp(
       apiUrl: config.AI_API_URL,
       model: config.AI_MODEL
     });
-    return createCampaignAiService(createUserScopedClient(accessToken), provider);
+    return createCampaignAiService(createUserScopedClient(accessToken), writerClient, provider);
   },
   (accessToken) => createInventoryService(createUserScopedClient(accessToken), writerClient),
   (accessToken) => createCampaignRulesService(createUserScopedClient(accessToken), writerClient)

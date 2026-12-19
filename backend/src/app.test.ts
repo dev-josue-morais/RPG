@@ -582,6 +582,7 @@ const app = createApp(async (token) => {
         campaignId,
         characterId,
         authorType: 'assistant',
+        isTrusted: true,
         content: `Narrativa de teste para: ${content}`,
         createdAt: now
       };

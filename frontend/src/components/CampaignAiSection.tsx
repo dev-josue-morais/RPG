@@ -80,6 +80,9 @@ export function CampaignAiSection({ campaignId }: { campaignId: string }) {
             {messages.length === 0 ? <p className="notice">A conversa desta campanha começará aqui.</p> : messages.map((message) => (
               <article className={`ai-message ai-message-${message.authorType}`} key={message.id}>
                 <strong>{message.authorType === 'assistant' ? 'Mestre IA' : 'Você'}</strong>
+                {message.authorType === 'assistant' && !message.isTrusted && (
+                  <p className="form-hint">Mensagem antiga não verificada; não é enviada ao contexto da IA.</p>
+                )}
                 <p>{message.content}</p>
               </article>
             ))}

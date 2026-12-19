@@ -6,6 +6,8 @@ A migration de mundos e campanhas referencia sistemas e versões de ruleset publ
 
 A migration de personagens depende de `campaigns` e `campaign_members`. Ela separa modelos privados (`character_templates`) das fichas usadas na campanha (`campaign_characters`), que são snapshots independentes. RLS limita os modelos ao proprietário e as fichas da campanha aos participantes; somente o proprietário de cada ficha pode editá-la ou removê-la.
 
+Mensagens dos jogadores usam o cliente autenticado e só podem ser inseridas em nome do próprio jogador. Respostas do Mestre IA são gravadas pelo backend com o cliente `service_role` e marcadas como confiáveis. Membros autorizados continuam lendo o histórico; respostas antigas aparecem como não verificadas e não são enviadas ao contexto do modelo. Mensagens antigas recebem `is_trusted = false` por padrão. Operações de localização do inventário movimentam a pilha completa e registram a quantidade lida da linha bloqueada na mesma transação; consumo e descarte registram a quantidade explicitamente validada.
+
 A migration do motor cria `game_rolls` com integridade referencial e leitura restrita aos participantes da campanha. O papel `authenticated` não pode inserir, editar ou excluir resultados; somente o backend, usando `SUPABASE_SECRET_KEY`, pode inserir registros. O backend valida a associação do usuário e da ficha antes de gravar. Mantenha essa chave exclusivamente no servidor.
 
 ## Revisão e aplicação
@@ -14,7 +16,10 @@ Valide a configuração e revise os arquivos SQL antes de conectar:
 
 ```powershell
 npx supabase config validate
+npx supabase test db
 ```
+
+Os testes de banco em `supabase/tests` cobrem RLS, autoria confiável das mensagens e atomicidade/idempotência do inventário. `supabase test db` exige o ambiente Supabase local com Docker; não aplica migrations em projeto remoto.
 
 Para aplicar em um projeto remoto, autentique e vincule o projeto, confira o histórico e faça uma simulação antes do push:
 
